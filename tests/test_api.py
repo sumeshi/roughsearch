@@ -9,6 +9,10 @@ from roughsearch.api.app import create_app
 
 @pytest.mark.anyio
 async def test_api_search(tmp_path):
+    from roughsearch import Client
+
+    with Client(str(tmp_path / "api.duckdb"), language="ja", create=True):
+        pass
     app = create_app(str(tmp_path / "api.duckdb"), language="ja")
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:

@@ -5,10 +5,12 @@ pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
 
 from roughsearch.api.app import create_app
-from roughsearch import HttpClient
+from roughsearch import Client, HttpClient
 
 
 def test_client_methods(tmp_path):
+    with Client(str(tmp_path / "client.duckdb"), language="en", create=True):
+        pass
     app = create_app(str(tmp_path / "client.duckdb"), language="en")
     from fastapi.testclient import TestClient
 

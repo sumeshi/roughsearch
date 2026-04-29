@@ -8,6 +8,13 @@ from roughsearch.core import Client, detect_language, inspect_analysis
 from roughsearch.defaults import DEFAULT_LANGUAGE
 
 
+def _open_client(parser: argparse.ArgumentParser, db_path: str, language: str | None = None) -> Client:
+    try:
+        return Client(db_path, language=language, create=False)
+    except FileNotFoundError:
+        parser.error(f"database not initialized: {db_path}. run `roughsearch init {db_path}` first")
+
+
 def app() -> None:
     parser = argparse.ArgumentParser(prog="roughsearch")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -57,11 +64,11 @@ def app() -> None:
     args = parser.parse_args()
 
     if args.command == "init":
-        with Client(args.db_path, language=args.language):
+        with Client(args.db_path, language=args.language, create=True):
             pass
         return
     if args.command == "add":
-        with Client(args.db_path, language=args.language) as rs:
+        with _open_client(parser, args.db_path, language=args.language) as rs:
             try:
                 count = rs.add_path(args.path, glob=args.glob, language=args.language, progress=True)
             except FileNotFoundError as exc:
@@ -77,27 +84,31 @@ def app() -> None:
         from roughsearch.api.app import create_app
 
         language = args.language or detect_language(args.db_path) or DEFAULT_LANGUAGE
-        uvicorn.run(create_app(args.db_path, language=language), host=args.host, port=args.port)
+        try:
+            app_instance = create_app(args.db_path, language=language)
+        except FileNotFoundError:
+            parser.error(f"database not initialized: {args.db_path}. run `roughsearch init {args.db_path}` first")
+        uvicorn.run(app_instance, host=args.host, port=args.port)
         return
     if args.command == "search":
-        with Client(args.db_path) as rs:
+        with _open_client(parser, args.db_path) as rs:
             result = rs.search(args.query, language=args.language, limit=args.limit)
             print(result.model_dump_json(indent=2, ensure_ascii=False))
         return
     if args.command == "stats":
-        with Client(args.db_path) as rs:
+        with _open_client(parser, args.db_path) as rs:
             print(json.dumps(rs.stats(), ensure_ascii=False, indent=2))
         return
     if args.command == "reindex":
-        with Client(args.db_path) as rs:
+        with _open_client(parser, args.db_path) as rs:
             rs.reindex(progress=True)
         return
     if args.command == "reanalyze":
-        with Client(args.db_path) as rs:
+        with _open_client(parser, args.db_path) as rs:
             rs.reanalyze(progress=True)
         return
     if args.command == "dump":
-        with Client(args.db_path) as rs:
+        with _open_client(parser, args.db_path) as rs:
             print(json.dumps(rs.list_documents(language=args.language, limit=args.limit), ensure_ascii=False, indent=2))
         return
     if args.command == "inspect":

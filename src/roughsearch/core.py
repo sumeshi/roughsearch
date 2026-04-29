@@ -96,9 +96,9 @@ def inspect_analysis(title: str, body: str, language: str = DEFAULT_LANGUAGE) ->
 class Client(BaseClient):
     WRITE_BATCH_SIZE = 500
 
-    def __init__(self, db_path: str, language: str | None = None) -> None:
+    def __init__(self, db_path: str, language: str | None = None, create: bool = False) -> None:
         self.db_path = str(Path(db_path))
-        self.db = DuckDBManager(self.db_path)
+        self.db = DuckDBManager(self.db_path, create=create)
         self.language = language or self.db.get_metadata("default_language") or DEFAULT_LANGUAGE
         self.repository = DocumentRepository(self.db)
         self.analyzers = build_analyzers()
@@ -304,7 +304,7 @@ class Client(BaseClient):
         started_at = perf_counter()
         if progress:
             print("Reanalyzing stored documents...")
-        count = self.repository.reanalyze(self.analyzers)
+        count = self.repository.reanalyze(self.analyzers, progress=progress)
         if progress:
             elapsed = perf_counter() - started_at
             print(f"Reanalyzed {count} documents in {elapsed:.1f}s")

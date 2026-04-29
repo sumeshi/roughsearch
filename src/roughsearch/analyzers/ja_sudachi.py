@@ -12,9 +12,13 @@ except Exception:  # pragma: no cover - optional dependency fallback
     SplitMode = None
 
 JA_FALLBACK_RE = re.compile(r"[\w一-龠ぁ-んァ-ヶー]+")
+_KANA_ONLY_RE = re.compile(r"^[ぁ-んァ-ヶー]+$")
+_ASCII_TOKEN_RE = re.compile(r"[a-z0-9_./:-]{2,}")
 _SUDACHI_MAX_BYTES = 48_000
 _INDEX_POS = {"名詞", "動詞", "形容詞"}
 _EXCLUDED_NOUN_SUBPOS = {"代名詞", "非自立可能", "助動詞語幹"}
+_MIN_TOKEN_LEN = 2
+_TOKENIZER_CACHE: object | None = None
 _KA2RO: dict[str, str] = {
     "ア": "a", "イ": "i", "ウ": "u", "エ": "e", "オ": "o",
     "カ": "ka", "キ": "ki", "ク": "ku", "ケ": "ke", "コ": "ko",
@@ -84,6 +88,35 @@ def _katakana_to_romaji(text: str) -> str:
     return "".join(result)
 
 
+def _hiragana_to_katakana(text: str) -> str:
+    return "".join(chr(ord(char) + 0x60) if "ぁ" <= char <= "ゖ" else char for char in text)
+
+
+def _romaji_from_normalized_form(normalized_form: str) -> str:
+    if not normalized_form or not _KANA_ONLY_RE.fullmatch(normalized_form):
+        return ""
+    return _katakana_to_romaji(_hiragana_to_katakana(normalized_form))
+
+
+def _compute_romaji(norm: str, surface: str, reading_form: str) -> str:
+    # kana-only normalized_form (e.g. "インド") → convert directly; no conjugation ambiguity
+    if _KANA_ONLY_RE.fullmatch(norm):
+        return _katakana_to_romaji(_hiragana_to_katakana(norm))
+    # kanji word in dictionary form (surface == norm, e.g. "暴力") → reading_form is correct
+    if norm == surface:
+        return _katakana_to_romaji(reading_form)
+    # conjugated form (surface "し" ≠ norm "為る") → reading_form gives the surface reading,
+    # not the dictionary reading; skip romaji to avoid index/query mismatch
+    return ""
+
+
+def _get_tokenizer() -> object | None:
+    global _TOKENIZER_CACHE
+    if _TOKENIZER_CACHE is None and Dictionary is not None:
+        _TOKENIZER_CACHE = Dictionary(dict="full").create()
+    return _TOKENIZER_CACHE
+
+
 def _split_for_sudachi(text: str, max_bytes: int = _SUDACHI_MAX_BYTES) -> list[str]:
     if len(text.encode("utf-8")) <= max_bytes:
         return [text]
@@ -121,7 +154,7 @@ class JapaneseSudachiAnalyzer(Analyzer):
     language = "ja"
 
     def __init__(self) -> None:
-        self._tokenizer = Dictionary(dict="full").create() if Dictionary else None
+        self._tokenizer = _get_tokenizer()
         self._mode = SplitMode.C if SplitMode else None
 
     @property
@@ -130,6 +163,8 @@ class JapaneseSudachiAnalyzer(Analyzer):
 
     def tokenize(self, text: str) -> list[str]:
         normalized = unicodedata.normalize("NFKC", text).lower()
+        if normalized.isascii():
+            return [token for token in _ASCII_TOKEN_RE.findall(normalized) if len(token) >= _MIN_TOKEN_LEN]
         if self._tokenizer is None:
             return [token for token in JA_FALLBACK_RE.findall(normalized) if token]
         tokens: list[str] = []
@@ -140,12 +175,25 @@ class JapaneseSudachiAnalyzer(Analyzer):
                 norm = morpheme.normalized_form().strip().lower()
                 surface = morpheme.surface().strip().lower()
                 token = norm or surface
-                reading_romaji = _katakana_to_romaji(morpheme.reading_form().strip())
-                if token:
-                    tokens.append(token)
-                if reading_romaji and reading_romaji != token:
+                if not token:
+                    continue
+                tokens.append(token)
+                reading_romaji = _compute_romaji(norm, surface, morpheme.reading_form().strip())
+                if len(reading_romaji) >= _MIN_TOKEN_LEN and reading_romaji != token:
                     tokens.append(reading_romaji)
         return tokens
+
+    def normalize_query(self, query: str) -> list[str]:
+        normalized = unicodedata.normalize("NFKC", query).strip().lower()
+        # All-kana query (no kanji, no spaces): convert directly to romaji.
+        # Sudachi may segment hiragana differently from kanji equivalents
+        # ("じょせい" → "じょ"(OOV) + "せい" instead of "女性"),
+        # causing mismatches against the indexed romaji token ("josei").
+        if _KANA_ONLY_RE.fullmatch(normalized):
+            romaji = _katakana_to_romaji(_hiragana_to_katakana(normalized))
+            if len(romaji) >= _MIN_TOKEN_LEN:
+                return [romaji]
+        return self.tokenize(query)
 
     def find_term_spans(self, text: str, terms: list[str] | tuple[str, ...] | set[str]) -> list[tuple[int, int]]:
         normalized_terms = {term.lower() for term in terms if term}
@@ -163,7 +211,7 @@ class JapaneseSudachiAnalyzer(Analyzer):
                     continue
                 norm = morpheme.normalized_form().strip().lower()
                 surface = morpheme.surface().strip().lower()
-                reading_romaji = _katakana_to_romaji(morpheme.reading_form().strip())
+                reading_romaji = _compute_romaji(norm, surface, morpheme.reading_form().strip())
                 if not ({norm, surface, reading_romaji} & normalized_terms):
                     continue
                 begin = getattr(morpheme, "begin", lambda: None)()

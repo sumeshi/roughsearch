@@ -32,8 +32,9 @@ CREATE TABLE IF NOT EXISTS app_metadata (
 """
 
 
-def create_fts_index_sql() -> str:
-    return """
+def create_fts_index_sql(overwrite: bool = True) -> str:
+    overwrite_value = 1 if overwrite else 0
+    return f"""
     PRAGMA create_fts_index(
         'documents',
         'id',
@@ -43,7 +44,7 @@ def create_fts_index_sql() -> str:
         ignore='(\\s)+',
         strip_accents=0,
         lower=0,
-        overwrite=1
+        overwrite={overwrite_value}
     );
     """
 

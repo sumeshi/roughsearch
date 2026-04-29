@@ -17,6 +17,6 @@ def create_app(db_path: str, language: str | None = None) -> FastAPI:
         allow_headers=["*"],
     )
     resolved_language = language or detect_language(db_path) or DEFAULT_LANGUAGE
-    app.state.roughsearch = Client(db_path, language=resolved_language)
+    app.state.roughsearch = Client(db_path, language=resolved_language, create=False)
     app.include_router(router)
     return app

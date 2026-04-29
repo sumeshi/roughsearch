@@ -7,7 +7,7 @@ from roughsearch import Client
 
 def test_fts_search_roundtrip(tmp_path):
     db_path = tmp_path / "docs.duckdb"
-    with Client(str(db_path), language="ja") as rs:
+    with Client(str(db_path), language="ja", create=True) as rs:
         rs.add(
             "doc-1",
             title="イーハトーヴォ",
@@ -22,7 +22,7 @@ def test_fts_search_roundtrip(tmp_path):
 
 def test_soft_deleted_documents_are_filtered_from_fts(tmp_path):
     db_path = tmp_path / "docs.duckdb"
-    with Client(str(db_path), language="en") as rs:
+    with Client(str(db_path), language="en", create=True) as rs:
         rs.add("doc-1", title="Guide", body="search api")
         rs.reindex()
         rs.delete("doc-1")
@@ -33,7 +33,7 @@ def test_soft_deleted_documents_are_filtered_from_fts(tmp_path):
 
 def test_search_total_counts_all_hits_before_pagination(tmp_path):
     db_path = tmp_path / "docs.duckdb"
-    with Client(str(db_path), language="en") as rs:
+    with Client(str(db_path), language="en", create=True) as rs:
         for idx in range(3):
             rs.add(str(idx), title=f"Doc {idx}", body="common token")
         rs.reindex()
@@ -45,7 +45,7 @@ def test_search_total_counts_all_hits_before_pagination(tmp_path):
 def test_reanalyze_updates_existing_search_tokens(tmp_path):
     pytest.importorskip("sudachipy")
     db_path = tmp_path / "docs.duckdb"
-    with Client(str(db_path), language="ja") as rs:
+    with Client(str(db_path), language="ja", create=True) as rs:
         rs.add("doc-1", title="題名", body="印度")
         rs.reanalyze()
         result = rs.search("indo", language="ja")

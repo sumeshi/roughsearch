@@ -11,7 +11,7 @@ from roughsearch.api.app import create_app
 @pytest.mark.anyio
 async def test_embedded_and_http_client_share_interface(tmp_path):
     db_path = tmp_path / "e2e.duckdb"
-    with roughsearch.Client(str(db_path), language="ja") as embedded:
+    with roughsearch.Client(str(db_path), language="ja", create=True) as embedded:
         embedded.add(
             "doc-1",
             title="イーハトーヴォ",

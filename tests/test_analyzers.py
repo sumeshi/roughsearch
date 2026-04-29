@@ -5,7 +5,10 @@ pytest.importorskip("duckdb")
 from roughsearch.analyzers.en import EnglishAnalyzer
 from roughsearch.analyzers.ja_sudachi import (
     JapaneseSudachiAnalyzer,
+    _get_tokenizer,
+    _hiragana_to_katakana,
     _katakana_to_romaji,
+    _romaji_from_normalized_form,
     _split_for_sudachi,
     _should_index_morpheme,
 )
@@ -35,6 +38,11 @@ def test_japanese_analyzer_keeps_ascii_surface_tokens():
     assert "indo" in tokens
 
 
+def test_japanese_analyzer_ascii_fast_path_keeps_common_symbols():
+    analyzer = JapaneseSudachiAnalyzer()
+    assert analyzer.tokenize("Hello /API World") == ["hello", "/api", "world"]
+
+
 def test_should_index_morpheme_filters_particles_and_auxiliary_terms():
     class DummyMorpheme:
         def __init__(self, pos: tuple[str, ...]) -> None:
@@ -62,12 +70,51 @@ def test_katakana_to_romaji_handles_sokuon_and_long_vowel():
     assert _katakana_to_romaji("ヴィオラ") == "viora"
 
 
+def test_hiragana_to_katakana_basic():
+    assert _hiragana_to_katakana("いんど") == "インド"
+
+
+def test_romaji_from_normalized_form_only_for_kana():
+    assert _romaji_from_normalized_form("インド") == "indo"
+    assert _romaji_from_normalized_form("いんど") == "indo"
+    assert _romaji_from_normalized_form("出来る") == ""
+
+
 def test_japanese_build_search_tokens_weights_non_ascii_more_heavily():
     pytest.importorskip("sudachipy")
     analyzer = JapaneseSudachiAnalyzer()
     tokens = analyzer.build_search_tokens("印度", "印度").split()
     assert tokens.count("インド") == 20
     assert tokens.count("indo") == 4
+
+
+def test_japanese_analyzer_does_not_emit_conjugated_romaji():
+    pytest.importorskip("sudachipy")
+    analyzer = JapaneseSudachiAnalyzer()
+    assert "deki" not in analyzer.tokenize("でき")
+    assert "okora" not in analyzer.tokenize("起こら")
+
+
+def test_japanese_analyzer_filters_single_character_noise_tokens():
+    pytest.importorskip("sudachipy")
+    analyzer = JapaneseSudachiAnalyzer()
+    assert analyzer.tokenize("ひ") == []
+    assert analyzer.tokenize("他") == []
+
+
+def test_japanese_analyzer_still_emits_romaji_for_kana_normalized_terms():
+    pytest.importorskip("sudachipy")
+    analyzer = JapaneseSudachiAnalyzer()
+    assert "indo" in analyzer.tokenize("インド")
+    assert "indo" in analyzer.tokenize("いんど")
+
+
+def test_japanese_analyzer_reuses_cached_tokenizer():
+    pytest.importorskip("sudachipy")
+    analyzer1 = JapaneseSudachiAnalyzer()
+    analyzer2 = JapaneseSudachiAnalyzer()
+    assert analyzer1._tokenizer is analyzer2._tokenizer
+    assert analyzer1._tokenizer is _get_tokenizer()
 
 
 def test_split_for_sudachi_keeps_chunks_under_limit():

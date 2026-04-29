@@ -192,7 +192,7 @@ class DocumentRepository:
             "languages": {language: count for language, count in by_language},
         }
 
-    def reanalyze(self, analyzers: dict[str, Analyzer]) -> int:
+    def reanalyze(self, analyzers: dict[str, Analyzer], progress: bool = False) -> int:
         rows = self.db.execute(
             """
             SELECT id, title, body, language
@@ -204,7 +204,12 @@ class DocumentRepository:
             self.db.rebuild_fts_index()
             return 0
         now = utcnow()
-        for doc_id, title, body, language in rows:
+        iterator = rows
+        if progress:
+            from tqdm import tqdm
+
+            iterator = tqdm(rows, desc="Reanalyzing documents", unit="doc")
+        for doc_id, title, body, language in iterator:
             analyzer = analyzers.get(language, analyzers[DEFAULT_LANGUAGE])
             self.db.execute(
                 """
