@@ -1,0 +1,108 @@
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from roughsearch.core import Client, inspect_analysis
+
+
+def app() -> None:
+    parser = argparse.ArgumentParser(prog="roughsearch")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    init_parser = subparsers.add_parser("init")
+    init_parser.add_argument("db_path")
+    init_parser.add_argument("--language", default="en")
+
+    add_parser = subparsers.add_parser("add")
+    add_parser.add_argument("db_path")
+    add_parser.add_argument("path")
+    add_parser.add_argument("--glob", default=None)
+
+    serve_parser = subparsers.add_parser("serve")
+    serve_parser.add_argument("db_path")
+    serve_parser.add_argument("--host", default="127.0.0.1")
+    serve_parser.add_argument("--port", type=int, default=8080)
+
+    search_parser = subparsers.add_parser("search")
+    search_parser.add_argument("db_path")
+    search_parser.add_argument("query")
+    search_parser.add_argument("--limit", type=int, default=20)
+
+    stats_parser = subparsers.add_parser("stats")
+    stats_parser.add_argument("db_path")
+
+    reindex_parser = subparsers.add_parser("reindex")
+    reindex_parser.add_argument("db_path")
+
+    reanalyze_parser = subparsers.add_parser("reanalyze")
+    reanalyze_parser.add_argument("db_path")
+
+    dump_parser = subparsers.add_parser("dump")
+    dump_parser.add_argument("db_path")
+    dump_parser.add_argument("--limit", type=int, default=20)
+
+    inspect_parser = subparsers.add_parser("inspect")
+    inspect_parser.add_argument("text", nargs="?", default=None)
+    inspect_parser.add_argument("--language", default="en")
+    inspect_parser.add_argument("--title", default="")
+    inspect_parser.add_argument("--file", default=None)
+
+    args = parser.parse_args()
+
+    if args.command == "init":
+        with Client(args.db_path, language=args.language):
+            pass
+        return
+    if args.command == "add":
+        with Client(args.db_path) as rs:
+            try:
+                count = rs.add_path(args.path, glob=args.glob, progress=True)
+            except FileNotFoundError as exc:
+                parser.error(str(exc))
+            except NotADirectoryError as exc:
+                parser.error(str(exc))
+            rs.reindex(progress=True)
+            print(f"added {count} documents and rebuilt index")
+        return
+    if args.command == "serve":
+        import uvicorn
+
+        from roughsearch.api.app import create_app
+
+        uvicorn.run(create_app(args.db_path), host=args.host, port=args.port)
+        return
+    if args.command == "search":
+        with Client(args.db_path) as rs:
+            result = rs.search(args.query, limit=args.limit)
+            print(result.model_dump_json(indent=2, ensure_ascii=False))
+        return
+    if args.command == "stats":
+        with Client(args.db_path) as rs:
+            print(json.dumps(rs.stats(), ensure_ascii=False, indent=2))
+        return
+    if args.command == "reindex":
+        with Client(args.db_path) as rs:
+            rs.reindex(progress=True)
+        return
+    if args.command == "reanalyze":
+        with Client(args.db_path) as rs:
+            rs.reanalyze(progress=True)
+        return
+    if args.command == "dump":
+        with Client(args.db_path) as rs:
+            print(json.dumps(rs.list_documents(limit=args.limit), ensure_ascii=False, indent=2))
+        return
+    if args.command == "inspect":
+        body = args.text or ""
+        if args.file:
+            body = Path(args.file).read_text(encoding="utf-8")
+        print(
+            json.dumps(
+                inspect_analysis(title=args.title, body=body, language=args.language),
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
