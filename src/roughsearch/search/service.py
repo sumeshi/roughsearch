@@ -33,9 +33,17 @@ class SearchService:
         if not query_tokens:
             return SearchResponse(query=request.query, total=0, hits=[])
         fts_query = " ".join(query_tokens)
-        matches = self.repository.fts_search(fts_query, language=language)
+        matches = self.repository.fts_search(
+            fts_query,
+            language=language,
+            limit=max(request.offset + request.limit, 500),
+        )
+        documents_by_id = self.repository.get_documents_by_ids([doc_id for doc_id, _, _, _ in matches])
         scored: list[tuple[float, StoredDocument, dict[str, Any]]] = []
-        for document, score in matches:
+        for doc_id, score, _, _ in matches:
+            document = documents_by_id.get(doc_id)
+            if document is None:
+                continue
             metadata = json.loads(document.metadata_json)
             if not self._matches_filters(metadata, request.filters):
                 continue
@@ -62,7 +70,7 @@ class SearchService:
                 title=document.title,
                 heading_path=document.heading_path,
                 snippet=make_snippet(document.body, query_tokens, analyzer) if request.highlight else document.body[:180],
-                body=document.body,
+                body=document.body if request.include_body else None,
                 language=document.language,
                 metadata=metadata,
                 source_uri=document.source_uri,

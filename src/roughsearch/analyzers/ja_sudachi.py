@@ -53,6 +53,24 @@ _KA2RO: dict[str, str] = {
 }
 
 
+def _is_kanji(char: str) -> bool:
+    return "一" <= char <= "龠"
+
+
+def _kanji_aliases(tokens: list[str]) -> list[str]:
+    aliases: list[str] = []
+    seen: set[str] = set()
+    for token in tokens:
+        if token.isascii() or len(token) <= 1:
+            continue
+        for char in token:
+            if not _is_kanji(char) or char in seen:
+                continue
+            seen.add(char)
+            aliases.append(char)
+    return aliases
+
+
 def _katakana_to_romaji(text: str) -> str:
     result: list[str] = []
     i = 0
@@ -110,6 +128,27 @@ def _compute_romaji(norm: str, surface: str, reading_form: str) -> str:
     # conjugated form (surface "し" ≠ norm "為る") → reading_form gives the surface reading,
     # not the dictionary reading; skip romaji to avoid index/query mismatch
     return ""
+
+
+def _normalized_kana_query_token(tokenizer: object | None, mode: object, query: str) -> str | None:
+    if tokenizer is None:
+        return None
+    normalized = unicodedata.normalize("NFKC", query).lower()
+    all_morphemes: list[object] = []
+    for chunk in _split_for_sudachi(normalized):
+        for morpheme in tokenizer.tokenize(chunk, mode):
+            all_morphemes.append(morpheme)
+    if len(all_morphemes) != 1:
+        return None
+    morpheme = all_morphemes[0]
+    if not _should_index_morpheme(morpheme):
+        return None
+    norm = morpheme.normalized_form().strip().lower()
+    surface = morpheme.surface().strip().lower()
+    token = norm or surface
+    if not token:
+        return None
+    return token
 
 
 def _get_dictionary() -> object | None:
@@ -203,14 +242,21 @@ class JapaneseSudachiAnalyzer(Analyzer):
 
     def normalize_query(self, query: str) -> list[str]:
         normalized = unicodedata.normalize("NFKC", query).strip().lower()
+        if len(normalized) == 1 and not normalized.isascii():
+            return [normalized]
         # All-kana query (no kanji, no spaces): convert directly to romaji.
         # Sudachi may segment hiragana differently from kanji equivalents
         # ("じょせい" → "じょ"(OOV) + "せい" instead of "女性"),
         # causing mismatches against the indexed romaji token ("josei").
         if _KANA_ONLY_RE.fullmatch(normalized):
             romaji = _katakana_to_romaji(_hiragana_to_katakana(normalized))
-            if len(romaji) >= _MIN_TOKEN_LEN:
-                return [romaji]
+            tokens: list[str] = []
+            normalized_token = _normalized_kana_query_token(self._tokenizer, self._mode, query)
+            if normalized_token and normalized_token != normalized:
+                tokens.append(normalized_token)
+            if len(romaji) >= _MIN_TOKEN_LEN and romaji not in tokens:
+                tokens.append(romaji)
+            return tokens
         return self.tokenize(query)
 
     def find_term_spans(self, text: str, terms: list[str] | tuple[str, ...] | set[str]) -> list[tuple[int, int]]:
@@ -244,6 +290,8 @@ class JapaneseSudachiAnalyzer(Analyzer):
     def build_search_tokens(self, title: str, body: str) -> str:
         title_tokens = self.tokenize(title)
         body_tokens = self.tokenize(body)
+        title_kanji_aliases = _kanji_aliases(title_tokens)
+        body_kanji_aliases = _kanji_aliases(body_tokens)
 
         kanji_title = [token for token in title_tokens if not token.isascii()]
         romaji_title = [token for token in title_tokens if token.isascii()]
@@ -252,8 +300,10 @@ class JapaneseSudachiAnalyzer(Analyzer):
 
         weighted = (
             kanji_title * 15 +
+            title_kanji_aliases * 2 +
             romaji_title * 3 +
             kanji_body * 5 +
+            body_kanji_aliases +
             romaji_body
         )
         return " ".join(weighted)

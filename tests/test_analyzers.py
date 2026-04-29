@@ -8,6 +8,7 @@ from roughsearch.analyzers.ja_sudachi import (
     JapaneseSudachiAnalyzer,
     _get_tokenizer,
     _hiragana_to_katakana,
+    _kanji_aliases,
     _katakana_to_romaji,
     _romaji_from_normalized_form,
     _split_for_sudachi,
@@ -75,6 +76,10 @@ def test_hiragana_to_katakana_basic():
     assert _hiragana_to_katakana("いんど") == "インド"
 
 
+def test_kanji_aliases_extract_individual_characters():
+    assert _kanji_aliases(["女性", "josei"]) == ["女", "性"]
+
+
 def test_romaji_from_normalized_form_only_for_kana():
     assert _romaji_from_normalized_form("インド") == "indo"
     assert _romaji_from_normalized_form("いんど") == "indo"
@@ -108,6 +113,21 @@ def test_japanese_analyzer_still_emits_romaji_for_kana_normalized_terms():
     analyzer = JapaneseSudachiAnalyzer()
     assert "indo" in analyzer.tokenize("インド")
     assert "indo" in analyzer.tokenize("いんど")
+
+
+def test_japanese_analyzer_kana_query_keeps_normalized_kanji_and_romaji():
+    pytest.importorskip("sudachipy")
+    analyzer = JapaneseSudachiAnalyzer()
+    tokens = analyzer.normalize_query("おんな")
+    assert "女" in tokens
+    assert "onna" in tokens
+
+
+def test_japanese_analyzer_kana_query_avoids_partial_segmentation_tokens():
+    pytest.importorskip("sudachipy")
+    analyzer = JapaneseSudachiAnalyzer()
+    tokens = analyzer.normalize_query("じょせい")
+    assert tokens == ["josei"]
 
 
 def test_japanese_analyzer_reuses_cached_tokenizer():

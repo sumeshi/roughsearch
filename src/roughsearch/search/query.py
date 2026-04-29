@@ -17,6 +17,7 @@ class SearchQuery(BaseModel):
     language: str | None = None
     filters: SearchFilters | None = None
     highlight: bool = True
+    include_body: bool = False
     group_by_parent: bool = False
 
 
@@ -28,7 +29,7 @@ class SearchHit(BaseModel):
     title: str
     heading_path: str | None = None
     snippet: str
-    body: str
+    body: str | None = None
     language: str
     metadata: dict[str, Any]
     source_uri: str | None = None

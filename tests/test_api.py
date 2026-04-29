@@ -34,3 +34,4 @@ async def test_api_search(tmp_path):
         search_response = await client.post("/search", json={"query": "ボーガント", "language": "ja"})
         assert search_response.status_code == 200
         assert search_response.json()["total"] == 1
+        assert search_response.json()["hits"][0]["body"] is None

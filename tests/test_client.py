@@ -26,6 +26,7 @@ def test_client_methods(tmp_path):
     test_client.post("/reindex")
     result = client.search("search")
     assert result.total == 1
+    assert result.hits[0].body is None
     assert client.delete("doc-1") is True
     test_client.post("/reindex")
     assert client.search("search").total == 0

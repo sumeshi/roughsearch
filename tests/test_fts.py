@@ -42,6 +42,27 @@ def test_search_total_counts_all_hits_before_pagination(tmp_path):
     assert len(result.hits) == 1
 
 
+def test_search_can_include_body_when_requested(tmp_path):
+    db_path = tmp_path / "docs.duckdb"
+    with Client(str(db_path), language="en", create=True) as rs:
+        rs.add("doc-1", title="Guide", body="search api")
+        rs.reindex()
+        result = rs.search("search", include_body=True)
+    assert result.total == 1
+    assert result.hits[0].body == "search api"
+
+
+def test_japanese_search_matches_kanji_alias_and_kana_query(tmp_path):
+    db_path = tmp_path / "docs.duckdb"
+    with Client(str(db_path), language="ja", create=True) as rs:
+        rs.add("doc-1", title="題名", body="女性")
+        rs.reindex()
+        result_kanji = rs.search("女", language="ja")
+        result_kana = rs.search("おんな", language="ja")
+    assert result_kanji.total == 1
+    assert result_kana.total == 1
+
+
 def test_reanalyze_updates_existing_search_tokens(tmp_path):
     pytest.importorskip("sudachipy")
     db_path = tmp_path / "docs.duckdb"

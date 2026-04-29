@@ -149,32 +149,44 @@ class DocumentRepository:
             ).fetchall()
         return [self._row_to_document(row) for row in rows]
 
+    def get_documents_by_ids(self, ids: list[str]) -> dict[str, StoredDocument]:
+        if not ids:
+            return {}
+        placeholders = ", ".join("?" for _ in ids)
+        rows = self.db.execute(
+            f"""
+            SELECT id, parent_id, chunk_id, chunk_index, title, heading_path, body, language,
+                   title_tokens, body_tokens, search_tokens, metadata_json, source_uri,
+                   content_hash, document_length, created_at, updated_at, deleted_at
+            FROM documents
+            WHERE deleted_at IS NULL AND id IN ({placeholders})
+            """,
+            ids,
+        ).fetchall()
+        return {row[0]: self._row_to_document(row) for row in rows}
+
     def fts_search(
         self,
         query: str,
         language: str | None = None,
-    ) -> list[tuple[StoredDocument, float]]:
-        # title_tokens / body_tokens / search_tokens are not used in search results;
-        # omitting them avoids transferring large repeated-token strings to Python.
+        limit: int = 500,
+    ) -> list[tuple[str, float, datetime | None, datetime | None]]:
         sql = f"""
-            SELECT *
-            FROM (
-                SELECT
-                    d.id, d.parent_id, d.chunk_id, d.chunk_index, d.title, d.heading_path,
-                    d.body, d.language, '' AS title_tokens, '' AS body_tokens, '' AS search_tokens,
-                    d.metadata_json, d.source_uri, d.content_hash, d.document_length,
-                    d.created_at, d.updated_at, d.deleted_at,
-                    {FTS_SCHEMA_NAME}.match_bm25(d.id, ?) AS score
-                FROM documents d
-                WHERE d.deleted_at IS NULL
-                  AND (? IS NULL OR d.language = ?)
-            ) sq
-            WHERE score IS NOT NULL
-            ORDER BY score DESC, updated_at DESC
+            SELECT
+                d.id,
+                {FTS_SCHEMA_NAME}.match_bm25(d.id, ?) AS score,
+                d.updated_at,
+                d.created_at
+            FROM documents d
+            WHERE d.deleted_at IS NULL
+              AND (? IS NULL OR d.language = ?)
+              AND {FTS_SCHEMA_NAME}.match_bm25(d.id, ?) IS NOT NULL
+            ORDER BY score DESC, d.updated_at DESC
+            LIMIT ?
         """
-        params: list[Any] = [query, language, language]
+        params: list[Any] = [query, language, language, query, limit]
         rows = self.db.execute(sql, tuple(params)).fetchall()
-        return [(self._row_to_document(row[:-1]), float(row[-1])) for row in rows]
+        return [(row[0], float(row[1]), row[2], row[3]) for row in rows]
 
     def stats(self) -> dict[str, Any]:
         total_docs = self.db.execute(

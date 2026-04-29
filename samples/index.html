@@ -131,6 +131,11 @@
         font-size: 12px;
         background: #fff;
       }
+      #settings input[type=checkbox] {
+        width: 14px;
+        height: 14px;
+        padding: 0;
+      }
       #settings input[type=number] { width: 60px; }
       .settings-actions {
         display: flex;
@@ -262,6 +267,9 @@
         <label>Limit
           <input id="limit" type="number" min="1" max="200" value="20" />
         </label>
+        <label>Highlight
+          <input id="highlight" type="checkbox" checked />
+        </label>
         <div class="settings-actions">
           <button class="btn-sm" id="health-btn">Health</button>
           <button class="btn-sm" id="stats-btn">Stats</button>
@@ -283,15 +291,19 @@
       const baseUrlEl  = document.getElementById("base-url");
       const languageEl = document.getElementById("language");
       const limitEl    = document.getElementById("limit");
+      const highlightEl = document.getElementById("highlight");
       const resultsEl  = document.getElementById("results");
       const healthBtn  = document.getElementById("health-btn");
       const statsBtn   = document.getElementById("stats-btn");
       const reindexBtn = document.getElementById("reindex-btn");
 
       // ── persist base-url ──────────────────────────────
-      const STORE = "roughsearch.baseUrl";
-      baseUrlEl.value = localStorage.getItem(STORE) || "http://127.0.0.1:8080";
-      baseUrlEl.addEventListener("change", () => localStorage.setItem(STORE, baseUrlEl.value.trim().replace(/\/+$/, "")));
+      const BASE_URL_STORE = "roughsearch.baseUrl";
+      const HIGHLIGHT_STORE = "roughsearch.highlight";
+      baseUrlEl.value = localStorage.getItem(BASE_URL_STORE) || "http://127.0.0.1:8080";
+      highlightEl.checked = localStorage.getItem(HIGHLIGHT_STORE) !== "false";
+      baseUrlEl.addEventListener("change", () => localStorage.setItem(BASE_URL_STORE, baseUrlEl.value.trim().replace(/\/+$/, "")));
+      highlightEl.addEventListener("change", () => localStorage.setItem(HIGHLIGHT_STORE, String(highlightEl.checked)));
 
       // ── gear toggle ──────────────────────────────────
       gearBtn.addEventListener("click", () => settingsEl.classList.toggle("open"));
@@ -349,7 +361,8 @@
         const payload = {
           query: q,
           limit: Number(limitEl.value) || 20,
-          highlight: true,
+          highlight: highlightEl.checked,
+          include_body: false,
           ...(lang ? { language: lang } : {}),
         };
 
