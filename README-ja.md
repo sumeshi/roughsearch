@@ -1,6 +1,6 @@
 # Roughsearch
 
-![roughsearch-logo](https://gist.github.com/sumeshi/c2f430d352ae763273faadf9616a29e5/raw/1b6cc5ab252d12d762f1911717a46be846fc0756/roughsearch.svg)
+![roughsearch-logo](https://gist.githubusercontent.com/sumeshi/c2f430d352ae763273faadf9616a29e5/raw/1b6cc5ab252d12d762f1911717a46be846fc0756/roughsearch.svg)
 
 **なるべく考えなくていい全文検索エンジン。**
 
