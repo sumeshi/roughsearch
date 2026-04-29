@@ -4,7 +4,8 @@ import argparse
 import json
 from pathlib import Path
 
-from roughsearch.core import Client, inspect_analysis
+from roughsearch.core import Client, detect_language, inspect_analysis
+from roughsearch.defaults import DEFAULT_LANGUAGE
 
 
 def app() -> None:
@@ -13,21 +14,24 @@ def app() -> None:
 
     init_parser = subparsers.add_parser("init")
     init_parser.add_argument("db_path")
-    init_parser.add_argument("--language", default="en")
+    init_parser.add_argument("--language", default=DEFAULT_LANGUAGE)
 
     add_parser = subparsers.add_parser("add")
     add_parser.add_argument("db_path")
     add_parser.add_argument("path")
     add_parser.add_argument("--glob", default=None)
+    add_parser.add_argument("--language", default=None)
 
     serve_parser = subparsers.add_parser("serve")
     serve_parser.add_argument("db_path")
+    serve_parser.add_argument("--language", default=None)
     serve_parser.add_argument("--host", default="127.0.0.1")
     serve_parser.add_argument("--port", type=int, default=8080)
 
     search_parser = subparsers.add_parser("search")
     search_parser.add_argument("db_path")
     search_parser.add_argument("query")
+    search_parser.add_argument("--language", default=None)
     search_parser.add_argument("--limit", type=int, default=20)
 
     stats_parser = subparsers.add_parser("stats")
@@ -41,11 +45,12 @@ def app() -> None:
 
     dump_parser = subparsers.add_parser("dump")
     dump_parser.add_argument("db_path")
+    dump_parser.add_argument("--language", default=None)
     dump_parser.add_argument("--limit", type=int, default=20)
 
     inspect_parser = subparsers.add_parser("inspect")
     inspect_parser.add_argument("text", nargs="?", default=None)
-    inspect_parser.add_argument("--language", default="en")
+    inspect_parser.add_argument("--language", default=DEFAULT_LANGUAGE)
     inspect_parser.add_argument("--title", default="")
     inspect_parser.add_argument("--file", default=None)
 
@@ -56,9 +61,9 @@ def app() -> None:
             pass
         return
     if args.command == "add":
-        with Client(args.db_path) as rs:
+        with Client(args.db_path, language=args.language) as rs:
             try:
-                count = rs.add_path(args.path, glob=args.glob, progress=True)
+                count = rs.add_path(args.path, glob=args.glob, language=args.language, progress=True)
             except FileNotFoundError as exc:
                 parser.error(str(exc))
             except NotADirectoryError as exc:
@@ -71,11 +76,12 @@ def app() -> None:
 
         from roughsearch.api.app import create_app
 
-        uvicorn.run(create_app(args.db_path), host=args.host, port=args.port)
+        language = args.language or detect_language(args.db_path) or DEFAULT_LANGUAGE
+        uvicorn.run(create_app(args.db_path, language=language), host=args.host, port=args.port)
         return
     if args.command == "search":
         with Client(args.db_path) as rs:
-            result = rs.search(args.query, limit=args.limit)
+            result = rs.search(args.query, language=args.language, limit=args.limit)
             print(result.model_dump_json(indent=2, ensure_ascii=False))
         return
     if args.command == "stats":
@@ -92,7 +98,7 @@ def app() -> None:
         return
     if args.command == "dump":
         with Client(args.db_path) as rs:
-            print(json.dumps(rs.list_documents(limit=args.limit), ensure_ascii=False, indent=2))
+            print(json.dumps(rs.list_documents(language=args.language, limit=args.limit), ensure_ascii=False, indent=2))
         return
     if args.command == "inspect":
         body = args.text or ""

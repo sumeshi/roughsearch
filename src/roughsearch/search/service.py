@@ -5,6 +5,7 @@ from typing import Any
 
 from roughsearch.analyzers.base import Analyzer
 from roughsearch.db.repository import DocumentRepository, StoredDocument
+from roughsearch.defaults import DEFAULT_LANGUAGE
 from roughsearch.search.highlight import make_snippet
 from roughsearch.search.query import SearchHit, SearchQuery, SearchResponse
 
@@ -27,7 +28,7 @@ class SearchService:
 
     def search(self, request: SearchQuery) -> SearchResponse:
         language = request.language
-        analyzer = self.analyzers.get(language or "en", self.analyzers["en"])
+        analyzer = self.analyzers.get(language or DEFAULT_LANGUAGE, self.analyzers[DEFAULT_LANGUAGE])
         query_tokens = analyzer.normalize_query(request.query)
         if not query_tokens:
             return SearchResponse(query=request.query, total=0, hits=[])

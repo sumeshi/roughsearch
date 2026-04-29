@@ -16,6 +16,7 @@ from roughsearch.base import BaseClient
 from roughsearch.db.connection import DuckDBManager
 from roughsearch.db.repository import DocumentRepository, StoredDocument, compute_hash
 from roughsearch.db.schema import metadata_rows
+from roughsearch.defaults import DEFAULT_LANGUAGE
 from roughsearch.search.query import SearchQuery, SearchResponse
 from roughsearch.search.service import SearchService
 
@@ -43,8 +44,8 @@ def detect_language(db_path: str) -> str | None:
 
 def build_analyzers() -> dict[str, Analyzer]:
     return {
-        "en": EnglishAnalyzer(),
         "ja": JapaneseSudachiAnalyzer(),
+        "en": EnglishAnalyzer(),
     }
 
 
@@ -60,10 +61,10 @@ def ensure_language_available(analyzers: dict[str, Analyzer], language: str | No
     )
 
 
-def inspect_analysis(title: str, body: str, language: str = "en") -> dict[str, Any]:
+def inspect_analysis(title: str, body: str, language: str = DEFAULT_LANGUAGE) -> dict[str, Any]:
     analyzers = build_analyzers()
     ensure_language_available(analyzers, language)
-    analyzer = analyzers.get(language, analyzers["en"])
+    analyzer = analyzers.get(language, analyzers[DEFAULT_LANGUAGE])
 
     title_tokens = analyzer.tokenize(title)
     body_tokens = analyzer.tokenize(body)
@@ -98,11 +99,11 @@ class Client(BaseClient):
     def __init__(self, db_path: str, language: str | None = None) -> None:
         self.db_path = str(Path(db_path))
         self.db = DuckDBManager(self.db_path)
-        self.language = language or self.db.get_metadata("default_language") or "en"
+        self.language = language or self.db.get_metadata("default_language") or DEFAULT_LANGUAGE
         self.repository = DocumentRepository(self.db)
         self.analyzers = build_analyzers()
         self.search_service = SearchService(self.repository, self.analyzers)
-        analyzer_name = type(self.analyzers.get(self.language, self.analyzers["en"])).__name__
+        analyzer_name = type(self.analyzers.get(self.language, self.analyzers[DEFAULT_LANGUAGE])).__name__
         self._ensure_language_available(self.language)
         self.db.executemany(
             "INSERT OR REPLACE INTO app_metadata (key, value) VALUES (?, ?)",
@@ -115,7 +116,7 @@ class Client(BaseClient):
     def _analyzer_for(self, language: str | None) -> Analyzer:
         resolved_language = language or self.language
         self._ensure_language_available(resolved_language)
-        return self.analyzers.get(resolved_language, self.analyzers["en"])
+        return self.analyzers.get(resolved_language, self.analyzers[DEFAULT_LANGUAGE])
 
     def add(
         self,

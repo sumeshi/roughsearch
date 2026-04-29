@@ -8,8 +8,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from roughsearch.analyzers.base import Analyzer
-from roughsearch.db.schema import FTS_SCHEMA_NAME
 from roughsearch.db.connection import DuckDBManager
+from roughsearch.db.schema import FTS_SCHEMA_NAME
+from roughsearch.defaults import DEFAULT_LANGUAGE
 
 
 @dataclass(slots=True)
@@ -204,7 +205,7 @@ class DocumentRepository:
             return 0
         now = utcnow()
         for doc_id, title, body, language in rows:
-            analyzer = analyzers.get(language, analyzers["en"])
+            analyzer = analyzers.get(language, analyzers[DEFAULT_LANGUAGE])
             self.db.execute(
                 """
                 UPDATE documents

@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from roughsearch.api.routes import router
 from roughsearch.core import Client, detect_language
+from roughsearch.defaults import DEFAULT_LANGUAGE
 
 
 def create_app(db_path: str, language: str | None = None) -> FastAPI:
@@ -15,7 +16,7 @@ def create_app(db_path: str, language: str | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    resolved_language = language or detect_language(db_path) or "en"
+    resolved_language = language or detect_language(db_path) or DEFAULT_LANGUAGE
     app.state.roughsearch = Client(db_path, language=resolved_language)
     app.include_router(router)
     return app
