@@ -16,8 +16,8 @@ Roughsearch は一切の柔軟性を捨て去っています。きめ細かな�
 Roughsearch は、読み込んだドキュメントに以下の処理を施してインデックスします。
 
 1. テキストを読んで、 [Sudachi](https://github.com/WorksApplications/Sudachi) によって形態素解析を行います。
-2. 分解した形態素から、主要語抽出（名詞・動詞・形容詞など）を行う。
-3. 抽出した主要語と、それをアルファベットに変換した語句をインデックスする。
+2. 分解した形態素から、主要語抽出（名詞・動詞・形容詞中心）を行います。
+3. 抽出した語句の正規化形と、それをローマ字に変換した語句をインデックスします。
 
 検索時には、**元の語句を高スコア**、**変換されたアルファベットを低スコア**として扱い、**重み付きスコアリング**によるベストマッチを行います。また、これらの情報は1つの `.duckdb` に保存されるため、高い可搬性を誇ります。
 
@@ -39,10 +39,10 @@ $ pip install roughsearch
 ```python
 import roughsearch
 
-with roughsearch.Client("docs.duckdb", language="en") as rs:
+with roughsearch.Client("docs.duckdb", language="ja") as rs:
     rs.add("doc-001", title="いろはにほへと", body="あのイーハトーヴォのすきとおった風")
     rs.add("doc-002", title="ちりぬるを", body="夏でも底に冷たさをもつ青いそら")
-    rbs.reindex()
+    rs.reindex()
 
     results = rs.search("風")
     for hit in results.hits:
@@ -59,7 +59,7 @@ $ roughsearch add docs.duckdb ./docs
 $ roughsearch serve docs.duckdb --port 8080
 ```
 
-`add` / `serve` / `search` / `dump` は、`init` 時に保存したデフォルト言語をそのまま使います。通常は各コマンドごとに `language` を指定しません。
+`add` / `serve` / `search` / `dump` は、通常は `init` 時に保存したデフォルト言語を使います。必要なら `--language` で一時的に上書きできます。
 
 ### HTTP クライアント
 起動中の Roughsearch サーバに接続して検索したいときに。
@@ -94,18 +94,20 @@ results = rs.search("空")
 
 | オプション        | デフォルト | 説明                                |
 | ------------ | ----- | --------------------------------- |
-| `--language` | `en`  | DB の analyzer 言語設定（en \| ja） |
+| `--language` | `ja`  | DB の analyzer 言語設定（en \| ja） |
 
 #### add
 
 | オプション        | デフォルト      | 説明                |
 | ------------ | ---------- | ----------------- |
 | `--glob`     | `None`     | 対象ファイルのglobパターン (*.md など)      |
+| `--language` | `None`     | 追加するドキュメントの言語を一時的に上書き |
 
 #### serve
 
 | オプション        | デフォルト       | 説明          |
 | ------------ | ----------- | ----------- |
+| `--language` | `None`      | サーバ起動時の既定言語を一時的に上書き |
 | `--host`     | `127.0.0.1` | バインドアドレス    |
 | `--port`     | `8080`      | ポート番号       |
 
@@ -113,19 +115,21 @@ results = rs.search("空")
 
 | オプション        | デフォルト      | 説明     |
 | ------------ | ---------- | ------ |
+| `--language` | `None`     | 検索時の言語フィルタ |
 | `--limit`    | `20`       | 最大出力件数  |
 
 #### dump
 
 | オプション        | デフォルト      | 説明         |
 | ------------ | ---------- | ---------- |
+| `--language` | `None`     | 言語で絞り込み    |
 | `--limit`    | `20`       | 最大出力件数     |
 
 #### inspect
 
 | オプション        | デフォルト | 説明                                  |
 | ------------ | ----- | ----------------------------------- |
-| `--language` | `en`  | analyzer の言語設定                          |
+| `--language` | `ja`  | analyzer の言語設定                          |
 | `--title`    | `""`  | title 側の解析対象テキスト                     |
 | `--file`     | `None`| 本文をファイルから読む。指定時は位置引数 `text` より優先 |
 
@@ -205,50 +209,27 @@ with roughsearch.Client("bulk.duckdb") as rs:
 
 ## 出力形式
 
-### `rs.search()` / `POST /search`
-
 ```json
 {
-  "query": "evidence",
+  "query": "風",
   "total": 1,
   "hits": [
     {
-      "id": "1",
+      "id": "doc-001",
       "score": 8.512,
-      "title": "",
-      "snippet": "あのイーハトーヴォのすきとおった風",
+      "title": "いろはにほへと",
+      "snippet": "あのイーハトーヴォのすきとおった<mark>風</mark>",
       "body": "あのイーハトーヴォのすきとおった風",
       "language": "ja",
-      "source_uri": "handbook/notes-001.md",
+      "source_uri": null,
       "heading_path": null,
       "parent_id": null,
       "chunk_id": null,
-      "metadata": {
-        "tags": ["notes", "japanese"],
-        "source": "handbook"
-      }
+      "metadata": {}
     }
   ]
 }
 ```
-
-`POST /search` では `limit` に加えて `offset`、`language`、`filters`、`highlight`、`group_by_parent` を指定できます。
-
-### `roughsearch search`（CLI）
-
-同じ JSON 構造を標準出力に出力します。
-
-### `roughsearch stats` / `GET /stats`
-
-```json
-{
-  "total_documents": 64,
-  "languages": {
-    "ja": 64
-  }
-}
-```
-
 
 ## REST API エンドポイント
 
@@ -264,23 +245,15 @@ with roughsearch.Client("bulk.duckdb") as rs:
 | `POST`   | `/reindex`        | FTS インデックスを再構築    |
 | `POST`   | `/optimize`       | DB のチェックポイント作成と圧縮 |
 
----
 
 ## 注意事項
 
 * **書き込み後は reindex が必要です。** `add()` したドキュメントはすぐに保存されますが、`reindex()` を呼ぶまで検索結果には表示されません。これにより、一括インポートを高速に保てます。
 * **single writer 前提です。** DuckDB は同時書き込みをサポートしていません。サーバプロセスは 1 つ、書き込み処理も同時に 1 つにしてください。
-* **デフォルトでは localhost で起動します。** 外部に公開する場合は、nginx や Caddy などのリバースプロキシを利用してください。
+* **デフォルトでは localhost で起動します。** 外部に公開する場合は、nginx などのリバースプロキシを利用してください。
 
 
 ## ライセンス
-
 MIT — 詳細は [LICENSE](LICENSE) を参照してください。
 
-powered by 
-[Sudachi](https://github.com/WorksApplications/Sudachi): Apache License v2.0
-
-
-logo fonts:  
-チルアウト - https://fontfree.me/3467  
-Fatboy Slim BLTC - https://fontmeme.com/jfont/fatboy-slim-bltc-font/#previewtool
+powered by [Sudachi](https://github.com/WorksApplications/Sudachi): Apache License v2.0
