@@ -154,12 +154,14 @@ class DocumentRepository:
         query: str,
         language: str | None = None,
     ) -> list[tuple[StoredDocument, float]]:
+        # title_tokens / body_tokens / search_tokens are not used in search results;
+        # omitting them avoids transferring large repeated-token strings to Python.
         sql = f"""
             SELECT *
             FROM (
                 SELECT
                     d.id, d.parent_id, d.chunk_id, d.chunk_index, d.title, d.heading_path,
-                    d.body, d.language, d.title_tokens, d.body_tokens, d.search_tokens,
+                    d.body, d.language, '' AS title_tokens, '' AS body_tokens, '' AS search_tokens,
                     d.metadata_json, d.source_uri, d.content_hash, d.document_length,
                     d.created_at, d.updated_at, d.deleted_at,
                     {FTS_SCHEMA_NAME}.match_bm25(d.id, ?) AS score

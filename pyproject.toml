@@ -1,11 +1,11 @@
 [project]
 name = "roughsearch"
-version = "0.1.0"
+version = "0.1.1"
 description = "Full-text search with zero thinking."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-authors = [{ name = "sumeshi", email = "j15322sn@gmail.com" }]
+authors = [{ name = "sumeshi", email = "sum3sh1@protonmail.com" }]
 dependencies = [
     "anyio>=4.0",
     "duckdb>=1.0",

@@ -1,4 +1,5 @@
 import pytest
+import threading
 
 pytest.importorskip("duckdb")
 
@@ -115,6 +116,22 @@ def test_japanese_analyzer_reuses_cached_tokenizer():
     analyzer2 = JapaneseSudachiAnalyzer()
     assert analyzer1._tokenizer is analyzer2._tokenizer
     assert analyzer1._tokenizer is _get_tokenizer()
+
+
+def test_japanese_analyzer_uses_distinct_tokenizer_per_thread():
+    pytest.importorskip("sudachipy")
+    main_tokenizer = JapaneseSudachiAnalyzer()._tokenizer
+    other_thread_tokenizers: list[object] = []
+
+    def load_tokenizer() -> None:
+        other_thread_tokenizers.append(JapaneseSudachiAnalyzer()._tokenizer)
+
+    thread = threading.Thread(target=load_tokenizer)
+    thread.start()
+    thread.join()
+
+    assert other_thread_tokenizers
+    assert other_thread_tokenizers[0] is not main_tokenizer
 
 
 def test_split_for_sudachi_keeps_chunks_under_limit():

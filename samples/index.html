@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Roughsearch</title>
+    <style>
+      :root {
+        --bg: #f6f8fa;
+        --panel: #ffffff;
+        --ink: #1f2328;
+        --muted: #656d76;
+        --accent: #0969da;
+        --line: #d0d7de;
+        --hit: #fff8c5;
+      }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        font: 14px/1.5 "Hiragino Sans", "Helvetica Neue", sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+        min-height: 100dvh;
+      }
+      a { color: var(--accent); }
+
+      /* ── header bar ── */
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: var(--panel);
+        border-bottom: 1px solid var(--line);
+        padding: 8px 16px;
+      }
+      .header-inner {
+        max-width: 760px;
+        margin: 0 auto;
+        width: 100%;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .logo {
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--accent);
+        white-space: nowrap;
+        letter-spacing: -.3px;
+      }
+      .search-wrap {
+        flex: 1;
+        position: relative;
+      }
+      #query {
+        width: 100%;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 7px 36px 7px 12px;
+        font: inherit;
+        background: #fff;
+        outline: none;
+        transition: border-color .15s, box-shadow .15s;
+      }
+      #query:focus {
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px rgba(9, 105, 218, .12);
+      }
+      .clear-btn {
+        position: absolute;
+        right: 8px;
+        top: 50%;
+        transform: translateY(-50%);
+        background: none;
+        border: none;
+        cursor: pointer;
+        color: var(--muted);
+        font-size: 16px;
+        line-height: 1;
+        padding: 2px;
+        display: none;
+      }
+      .clear-btn.visible { display: block; }
+      #status {
+        font-size: 12px;
+        color: var(--muted);
+        white-space: nowrap;
+        min-width: 80px;
+        text-align: right;
+      }
+      .gear-btn {
+        background: #fff;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 5px 8px;
+        cursor: pointer;
+        font-size: 14px;
+        color: var(--muted);
+        line-height: 1;
+      }
+      .gear-btn:hover { border-color: #afb8c1; color: var(--ink); }
+
+      /* ── settings drawer ── */
+      #settings {
+        display: none;
+        background: var(--panel);
+        border-bottom: 1px solid var(--line);
+        padding: 10px 16px;
+      }
+      #settings.open { display: block; }
+      .settings-inner {
+        max-width: 760px;
+        margin: 0 auto;
+        width: 100%;
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      #settings label {
+        font-size: 12px;
+        color: var(--muted);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      #settings input {
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 4px 8px;
+        font: inherit;
+        font-size: 12px;
+        background: #fff;
+      }
+      #settings input[type=number] { width: 60px; }
+      .settings-actions {
+        display: flex;
+        gap: 6px;
+        margin-left: auto;
+      }
+      .btn-sm {
+        border: 1px solid var(--line);
+        background: #fff;
+        border-radius: 6px;
+        padding: 4px 10px;
+        font: inherit;
+        font-size: 12px;
+        cursor: pointer;
+        color: var(--ink);
+      }
+      .btn-sm:hover { border-color: #afb8c1; background: #f6f8fa; }
+      .btn-sm:disabled { opacity: .5; cursor: wait; }
+
+      /* ── results ── */
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        width: 100%;
+        padding: 12px 16px 40px;
+      }
+      .results {
+        display: grid;
+        gap: 8px;
+        min-width: 0;
+      }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 12px 14px;
+        box-shadow: 0 1px 0 rgba(31, 35, 40, .04);
+        min-width: 0;
+        max-width: 100%;
+        overflow: hidden;
+      }
+      .card-top {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: start;
+        gap: 8px;
+        margin-bottom: 4px;
+        width: 100%;
+      }
+      .card-title {
+        font-size: 14px;
+        font-weight: 600;
+        min-width: 0;
+        max-width: 100%;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+      .card-score {
+        font-size: 11px;
+        color: var(--muted);
+        white-space: nowrap;
+        justify-self: end;
+      }
+      .card-uri {
+        display: block;
+        font-size: 11px;
+        color: var(--muted);
+        width: 100%;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+        margin-bottom: 5px;
+      }
+      .snippet {
+        font-size: 13px;
+        line-height: 1.6;
+        color: #3d444d;
+        width: 100%;
+        min-width: 0;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+        display: -webkit-box;
+        -webkit-line-clamp: 3;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .snippet * {
+        max-width: 100%;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+      }
+      mark { background: var(--hit); padding: 0 1px; border-radius: 2px; }
+
+      /* spinner */
+      @keyframes spin { to { transform: rotate(360deg); } }
+      .spinner {
+        display: inline-block;
+        width: 12px; height: 12px;
+        border: 2px solid var(--line);
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        animation: spin .6s linear infinite;
+        vertical-align: middle;
+      }
+      .empty { color: var(--muted); font-size: 13px; padding: 20px 0; text-align: center; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="header-inner">
+        <span class="logo">Roughsearch</span>
+        <div class="search-wrap">
+          <input id="query" type="search" placeholder="検索..." autocomplete="off" autofocus />
+          <button class="clear-btn" id="clear-btn" title="クリア">✕</button>
+        </div>
+        <div id="status"></div>
+        <button class="gear-btn" id="gear-btn" title="設定">⚙</button>
+      </div>
+    </header>
+
+    <div id="settings">
+      <div class="settings-inner">
+        <label>Base URL
+          <input id="base-url" value="http://127.0.0.1:8080" style="width:200px" />
+        </label>
+        <label>Language
+          <input id="language" value="ja" placeholder="ja / en / 空=" style="width:80px" />
+        </label>
+        <label>Limit
+          <input id="limit" type="number" min="1" max="200" value="20" />
+        </label>
+        <div class="settings-actions">
+          <button class="btn-sm" id="health-btn">Health</button>
+          <button class="btn-sm" id="stats-btn">Stats</button>
+          <button class="btn-sm" id="reindex-btn">Reindex</button>
+        </div>
+      </div>
+    </div>
+
+    <main>
+      <div class="results" id="results"></div>
+    </main>
+
+    <script>
+      const queryEl    = document.getElementById("query");
+      const clearBtn   = document.getElementById("clear-btn");
+      const statusEl   = document.getElementById("status");
+      const gearBtn    = document.getElementById("gear-btn");
+      const settingsEl = document.getElementById("settings");
+      const baseUrlEl  = document.getElementById("base-url");
+      const languageEl = document.getElementById("language");
+      const limitEl    = document.getElementById("limit");
+      const resultsEl  = document.getElementById("results");
+      const healthBtn  = document.getElementById("health-btn");
+      const statsBtn   = document.getElementById("stats-btn");
+      const reindexBtn = document.getElementById("reindex-btn");
+
+      // ── persist base-url ──────────────────────────────
+      const STORE = "roughsearch.baseUrl";
+      baseUrlEl.value = localStorage.getItem(STORE) || "http://127.0.0.1:8080";
+      baseUrlEl.addEventListener("change", () => localStorage.setItem(STORE, baseUrlEl.value.trim().replace(/\/+$/, "")));
+
+      // ── gear toggle ──────────────────────────────────
+      gearBtn.addEventListener("click", () => settingsEl.classList.toggle("open"));
+
+      // ── clear button ─────────────────────────────────
+      queryEl.addEventListener("input", () => {
+        clearBtn.classList.toggle("visible", !!queryEl.value);
+      });
+      clearBtn.addEventListener("click", () => {
+        queryEl.value = "";
+        clearBtn.classList.remove("visible");
+        resultsEl.innerHTML = "";
+        statusEl.textContent = "";
+        queryEl.focus();
+      });
+
+      // ── fetch helper ─────────────────────────────────
+      function baseUrl() { return baseUrlEl.value.trim().replace(/\/+$/, ""); }
+
+      async function api(path, options = {}, signal) {
+        const res = await fetch(`${baseUrl()}${path}`, {
+          signal,
+          headers: { "content-type": "application/json" },
+          ...options,
+        });
+        const text = await res.text();
+        const data = text ? JSON.parse(text) : null;
+        if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+        return data;
+      }
+
+      // ── search with abort ─────────────────────────────
+      let currentController = null;
+      let debounceTimer = null;
+
+      function scheduleSearch() {
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(runSearch, 280);
+      }
+
+      async function runSearch() {
+        const q = queryEl.value.trim();
+        if (!q) {
+          resultsEl.innerHTML = "";
+          statusEl.textContent = "";
+          return;
+        }
+
+        // abort previous in-flight request
+        if (currentController) currentController.abort();
+        currentController = new AbortController();
+        const { signal } = currentController;
+
+        const lang = languageEl.value.trim();
+        const payload = {
+          query: q,
+          limit: Number(limitEl.value) || 20,
+          highlight: true,
+          ...(lang ? { language: lang } : {}),
+        };
+
+        statusEl.innerHTML = '<span class="spinner"></span>';
+        const t0 = performance.now();
+
+        try {
+          const data = await api("/search", { method: "POST", body: JSON.stringify(payload) }, signal);
+          const ms = Math.round(performance.now() - t0);
+          renderHits(data, ms);
+        } catch (err) {
+          if (err.name === "AbortError") return;
+          statusEl.textContent = err.message;
+          resultsEl.innerHTML = `<p class="empty">${err.message}</p>`;
+        }
+      }
+
+      function renderHits(data, ms) {
+        statusEl.textContent = `${data.total} 件 · ${ms}ms`;
+        resultsEl.innerHTML = "";
+        if (!data.hits.length) {
+          resultsEl.innerHTML = '<p class="empty">ヒットなし</p>';
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        for (const hit of data.hits) {
+          const el = document.createElement("article");
+          el.className = "card";
+          const uri = hit.source_uri || "";
+          el.innerHTML =
+            `<div class="card-top">` +
+              `<span class="card-title">${esc(hit.title || hit.id)}</span>` +
+              `<span class="card-score">${hit.score}</span>` +
+            `</div>` +
+            (uri ? `<div class="card-uri">${esc(uri)}</div>` : "") +
+            `<div class="snippet">${hit.snippet}</div>`;
+          frag.appendChild(el);
+        }
+        resultsEl.appendChild(frag);
+      }
+
+      function esc(s) {
+        return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+      }
+
+      // ── settings buttons ─────────────────────────────
+      async function settingsAction(label, fn) {
+        for (const b of [healthBtn, statsBtn, reindexBtn]) b.disabled = true;
+        statusEl.textContent = label;
+        try { await fn(); } catch (e) { statusEl.textContent = e.message; }
+        finally { for (const b of [healthBtn, statsBtn, reindexBtn]) b.disabled = false; }
+      }
+
+      healthBtn.addEventListener("click", () => settingsAction("checking...", async () => {
+        const d = await api("/health", { method: "GET" });
+        statusEl.textContent = `health: ${d.status}`;
+      }));
+
+      statsBtn.addEventListener("click", () => settingsAction("loading...", async () => {
+        const d = await api("/stats", { method: "GET" });
+        statusEl.textContent = `docs: ${d.total_documents}`;
+        // Show compactly inside results area
+        resultsEl.innerHTML = `<pre class="card" style="font-size:12px;overflow:auto">${JSON.stringify(d, null, 2)}</pre>`;
+      }));
+
+      reindexBtn.addEventListener("click", () => settingsAction("reindexing...", async () => {
+        await api("/reindex", { method: "POST", body: "{}" });
+        statusEl.textContent = "reindex done";
+      }));
+
+      // ── wire up search ────────────────────────────────
+      queryEl.addEventListener("input", scheduleSearch);
+      queryEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") { clearTimeout(debounceTimer); runSearch(); }
+      });
+    </script>
+  </body>
+</html>

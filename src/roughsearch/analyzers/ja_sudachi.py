@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import threading
 import unicodedata
 
 from roughsearch.analyzers.base import Analyzer
@@ -18,7 +19,8 @@ _SUDACHI_MAX_BYTES = 48_000
 _INDEX_POS = {"名詞", "動詞", "形容詞"}
 _EXCLUDED_NOUN_SUBPOS = {"代名詞", "非自立可能", "助動詞語幹"}
 _MIN_TOKEN_LEN = 2
-_TOKENIZER_CACHE: object | None = None
+_DICTIONARY_CACHE: object | None = None
+_TOKENIZER_LOCAL = threading.local()
 _KA2RO: dict[str, str] = {
     "ア": "a", "イ": "i", "ウ": "u", "エ": "e", "オ": "o",
     "カ": "ka", "キ": "ki", "ク": "ku", "ケ": "ke", "コ": "ko",
@@ -110,11 +112,23 @@ def _compute_romaji(norm: str, surface: str, reading_form: str) -> str:
     return ""
 
 
+def _get_dictionary() -> object | None:
+    global _DICTIONARY_CACHE
+    if _DICTIONARY_CACHE is None and Dictionary is not None:
+        _DICTIONARY_CACHE = Dictionary(dict="full")
+    return _DICTIONARY_CACHE
+
+
 def _get_tokenizer() -> object | None:
-    global _TOKENIZER_CACHE
-    if _TOKENIZER_CACHE is None and Dictionary is not None:
-        _TOKENIZER_CACHE = Dictionary(dict="full").create()
-    return _TOKENIZER_CACHE
+    tokenizer = getattr(_TOKENIZER_LOCAL, "tokenizer", None)
+    if tokenizer is not None:
+        return tokenizer
+    dictionary = _get_dictionary()
+    if dictionary is None:
+        return None
+    tokenizer = dictionary.create()
+    _TOKENIZER_LOCAL.tokenizer = tokenizer
+    return tokenizer
 
 
 def _split_for_sudachi(text: str, max_bytes: int = _SUDACHI_MAX_BYTES) -> list[str]:
@@ -154,28 +168,32 @@ class JapaneseSudachiAnalyzer(Analyzer):
     language = "ja"
 
     def __init__(self) -> None:
-        self._tokenizer = _get_tokenizer()
-        self._mode = SplitMode.C if SplitMode else None
+        self._mode = SplitMode.A if SplitMode else None
 
     @property
     def is_available(self) -> bool:
-        return self._tokenizer is not None
+        return _get_dictionary() is not None
+
+    @property
+    def _tokenizer(self) -> object | None:
+        return _get_tokenizer()
 
     def tokenize(self, text: str) -> list[str]:
         normalized = unicodedata.normalize("NFKC", text).lower()
         if normalized.isascii():
             return [token for token in _ASCII_TOKEN_RE.findall(normalized) if len(token) >= _MIN_TOKEN_LEN]
-        if self._tokenizer is None:
+        tokenizer = self._tokenizer
+        if tokenizer is None:
             return [token for token in JA_FALLBACK_RE.findall(normalized) if token]
         tokens: list[str] = []
         for chunk in _split_for_sudachi(normalized):
-            for morpheme in self._tokenizer.tokenize(chunk, self._mode):
+            for morpheme in tokenizer.tokenize(chunk, self._mode):
                 if not _should_index_morpheme(morpheme):
                     continue
                 norm = morpheme.normalized_form().strip().lower()
                 surface = morpheme.surface().strip().lower()
                 token = norm or surface
-                if not token:
+                if len(token) < _MIN_TOKEN_LEN:
                     continue
                 tokens.append(token)
                 reading_romaji = _compute_romaji(norm, surface, morpheme.reading_form().strip())
@@ -199,14 +217,15 @@ class JapaneseSudachiAnalyzer(Analyzer):
         normalized_terms = {term.lower() for term in terms if term}
         if not normalized_terms:
             return []
-        if self._tokenizer is None:
+        tokenizer = self._tokenizer
+        if tokenizer is None:
             return super().find_term_spans(text, normalized_terms)
 
         spans: list[tuple[int, int]] = []
         normalized_text = unicodedata.normalize("NFKC", text).lower()
         offset = 0
         for chunk in _split_for_sudachi(normalized_text):
-            for morpheme in self._tokenizer.tokenize(chunk, self._mode):
+            for morpheme in tokenizer.tokenize(chunk, self._mode):
                 if not _should_index_morpheme(morpheme):
                     continue
                 norm = morpheme.normalized_form().strip().lower()

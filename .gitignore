@@ -131,4 +131,5 @@ dmypy.json
 # user defined
 .codex
 TASKS.md
-sample
+samples/*
+!samples/index.html
