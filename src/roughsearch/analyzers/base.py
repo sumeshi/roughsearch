@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Iterable
@@ -33,8 +34,35 @@ class Analyzer(ABC):
         weighted = title_tokens * 3 + body_tokens
         return " ".join(weighted)
 
+    def find_term_spans(self, text: str, terms: Iterable[str]) -> list[tuple[int, int]]:
+        normalized_terms = {term.lower() for term in terms if term}
+        if not normalized_terms:
+            return []
+        spans: list[tuple[int, int]] = []
+        for term in sorted(normalized_terms, key=len, reverse=True):
+            for match in re.finditer(re.escape(term), text.lower()):
+                spans.append(match.span())
+        return spans
+
     def highlight_terms(self, text: str, terms: Iterable[str]) -> str:
-        highlighted = text
-        for term in sorted({t for t in terms if t}, key=len, reverse=True):
-            highlighted = highlighted.replace(term, f"<mark>{term}</mark>")
-        return highlighted
+        spans = self.find_term_spans(text, terms)
+        if not spans:
+            return text
+
+        merged: list[tuple[int, int]] = []
+        for start, end in sorted(spans):
+            if not merged or start > merged[-1][1]:
+                merged.append((start, end))
+                continue
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+
+        parts: list[str] = []
+        cursor = 0
+        for start, end in merged:
+            if cursor < start:
+                parts.append(text[cursor:start])
+            parts.append(f"<mark>{text[start:end]}</mark>")
+            cursor = end
+        if cursor < len(text):
+            parts.append(text[cursor:])
+        return "".join(parts)

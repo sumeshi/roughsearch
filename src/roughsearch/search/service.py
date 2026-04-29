@@ -61,7 +61,7 @@ class SearchService:
                 score=round(score, 4),
                 title=document.title,
                 heading_path=document.heading_path,
-                snippet=make_snippet(document.body, query_tokens) if request.highlight else document.body[:180],
+                snippet=make_snippet(document.body, query_tokens, analyzer) if request.highlight else document.body[:180],
                 body=document.body,
                 language=document.language,
                 metadata=metadata,

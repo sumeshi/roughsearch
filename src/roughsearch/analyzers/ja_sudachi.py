@@ -147,6 +147,33 @@ class JapaneseSudachiAnalyzer(Analyzer):
                     tokens.append(reading_romaji)
         return tokens
 
+    def find_term_spans(self, text: str, terms: list[str] | tuple[str, ...] | set[str]) -> list[tuple[int, int]]:
+        normalized_terms = {term.lower() for term in terms if term}
+        if not normalized_terms:
+            return []
+        if self._tokenizer is None:
+            return super().find_term_spans(text, normalized_terms)
+
+        spans: list[tuple[int, int]] = []
+        normalized_text = unicodedata.normalize("NFKC", text).lower()
+        offset = 0
+        for chunk in _split_for_sudachi(normalized_text):
+            for morpheme in self._tokenizer.tokenize(chunk, self._mode):
+                if not _should_index_morpheme(morpheme):
+                    continue
+                norm = morpheme.normalized_form().strip().lower()
+                surface = morpheme.surface().strip().lower()
+                reading_romaji = _katakana_to_romaji(morpheme.reading_form().strip())
+                if not ({norm, surface, reading_romaji} & normalized_terms):
+                    continue
+                begin = getattr(morpheme, "begin", lambda: None)()
+                end = getattr(morpheme, "end", lambda: None)()
+                if begin is None or end is None:
+                    continue
+                spans.append((offset + begin, offset + end))
+            offset += len(chunk)
+        return spans
+
     def build_search_tokens(self, title: str, body: str) -> str:
         title_tokens = self.tokenize(title)
         body_tokens = self.tokenize(body)
