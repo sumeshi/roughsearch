@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from importlib.metadata import PackageNotFoundError, version
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -95,6 +97,7 @@ def inspect_analysis(title: str, body: str, language: str = DEFAULT_LANGUAGE) ->
 
 class Client(BaseClient):
     WRITE_BATCH_SIZE = 500
+    TOKENIZE_CHUNK_SIZE = 500
 
     def __init__(self, db_path: str, language: str | None = None, create: bool = False) -> None:
         self.db_path = str(Path(db_path))
@@ -136,8 +139,8 @@ class Client(BaseClient):
         metadata = metadata or {}
         resolved_language = language or self.language
         analyzer = self._analyzer_for(resolved_language)
-        title_tokens = analyzer.analyze(title).joined
-        body_tokens = analyzer.analyze(body).joined
+        tt = analyzer.tokenize(title)
+        bt = analyzer.tokenize(body)
         stored = StoredDocument(
             id=id,
             parent_id=parent_id,
@@ -147,9 +150,9 @@ class Client(BaseClient):
             heading_path=heading_path,
             body=body,
             language=resolved_language,
-            title_tokens=title_tokens,
-            body_tokens=body_tokens,
-            search_tokens=analyzer.build_search_tokens(title, body),
+            title_tokens=" ".join(tt),
+            body_tokens=" ".join(bt),
+            search_tokens=analyzer.build_search_tokens_from_tokens(tt, bt),
             metadata_json=json.dumps(metadata, ensure_ascii=False),
             source_uri=source_uri,
             content_hash=compute_hash(title, body, metadata),
@@ -187,6 +190,32 @@ class Client(BaseClient):
             heading_path=heading_path,
         )
 
+    def _tokenize_doc(self, doc: dict[str, Any]) -> StoredDocument:
+        metadata = doc.get("metadata") or {}
+        language = doc.get("language", self.language)
+        analyzer = self._analyzer_for(language)
+        title = doc.get("title", "")
+        body = doc["body"]
+        tt = analyzer.tokenize(title)
+        bt = analyzer.tokenize(body)
+        return StoredDocument(
+            id=doc["id"],
+            parent_id=doc.get("parent_id"),
+            chunk_id=doc.get("chunk_id"),
+            chunk_index=doc.get("chunk_index", 0),
+            title=title,
+            heading_path=doc.get("heading_path"),
+            body=body,
+            language=language,
+            title_tokens=" ".join(tt),
+            body_tokens=" ".join(bt),
+            search_tokens=analyzer.build_search_tokens_from_tokens(tt, bt),
+            metadata_json=json.dumps(metadata, ensure_ascii=False),
+            source_uri=doc.get("source_uri"),
+            content_hash=compute_hash(title, body, metadata),
+            document_length=len(body),
+        )
+
     def add_documents(
         self,
         documents: list[dict[str, Any]],
@@ -194,51 +223,33 @@ class Client(BaseClient):
         progress: bool = False,
     ) -> int:
         """Bulk add documents. Call `reindex()` or pass `reindex=True` to make them searchable."""
-        stored_documents: list[StoredDocument] = []
-        iterator = documents
-        if progress:
-            from tqdm import tqdm
-
-            iterator = tqdm(documents, desc="Parsing documents", unit="doc")
-        for doc in iterator:
-            metadata = doc.get("metadata") or {}
-            language = doc.get("language", self.language)
-            analyzer = self._analyzer_for(language)
-            title = doc.get("title", "")
-            body = doc["body"]
-            stored_documents.append(
-                StoredDocument(
-                    id=doc["id"],
-                    parent_id=doc.get("parent_id"),
-                    chunk_id=doc.get("chunk_id"),
-                    chunk_index=doc.get("chunk_index", 0),
-                    title=title,
-                    heading_path=doc.get("heading_path"),
-                    body=body,
-                    language=language,
-                    title_tokens=analyzer.analyze(title).joined,
-                    body_tokens=analyzer.analyze(body).joined,
-                    search_tokens=analyzer.build_search_tokens(title, body),
-                    metadata_json=json.dumps(metadata, ensure_ascii=False),
-                    source_uri=doc.get("source_uri"),
-                    content_hash=compute_hash(title, body, metadata),
-                    document_length=len(body),
-                )
-            )
+        workers = max(1, os.cpu_count() or 1)
         count = 0
+        parse_progress = None
+        write_progress = None
         if progress:
             from tqdm import tqdm
 
-            write_iterator = tqdm(
-                range(0, len(stored_documents), self.WRITE_BATCH_SIZE),
-                desc="Writing documents",
-                unit="batch",
-            )
-        else:
-            write_iterator = range(0, len(stored_documents), self.WRITE_BATCH_SIZE)
-        for start in write_iterator:
-            batch = stored_documents[start : start + self.WRITE_BATCH_SIZE]
-            count += self.repository.upsert_documents(batch)
+            parse_progress = tqdm(total=len(documents), desc="Parsing documents", unit="doc")
+            total_write_batches = (len(documents) + self.WRITE_BATCH_SIZE - 1) // self.WRITE_BATCH_SIZE
+            write_progress = tqdm(total=total_write_batches, desc="Writing documents", unit="batch")
+        try:
+            for chunk_start in range(0, len(documents), self.TOKENIZE_CHUNK_SIZE):
+                chunk = documents[chunk_start : chunk_start + self.TOKENIZE_CHUNK_SIZE]
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    stored_documents = list(pool.map(self._tokenize_doc, chunk))
+                if parse_progress is not None:
+                    parse_progress.update(len(chunk))
+                for start in range(0, len(stored_documents), self.WRITE_BATCH_SIZE):
+                    batch = stored_documents[start : start + self.WRITE_BATCH_SIZE]
+                    count += self.repository.upsert_documents(batch)
+                    if write_progress is not None:
+                        write_progress.update(1)
+        finally:
+            if parse_progress is not None:
+                parse_progress.close()
+            if write_progress is not None:
+                write_progress.close()
         if reindex:
             self.reindex(progress=progress)
         return count
@@ -278,7 +289,7 @@ class Client(BaseClient):
         return self.repository.stats()
 
     def list_documents(self, language: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
-        documents = self.repository.list_documents(language=language)
+        documents = self.repository.list_documents(language=language, limit=limit)
         return [
             {
                 "id": document.id,
@@ -288,7 +299,7 @@ class Client(BaseClient):
                 "body_preview": document.body[:160],
                 "updated_at": document.updated_at.isoformat() if document.updated_at else None,
             }
-            for document in documents[:limit]
+            for document in documents
         ]
 
     def reindex(self, progress: bool = False) -> None:

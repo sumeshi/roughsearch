@@ -130,6 +130,7 @@ dmypy.json
 
 # user defined
 .codex
+.claude
 TASKS.md
 samples/*
 !samples/index.html

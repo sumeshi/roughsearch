@@ -41,18 +41,20 @@ def make_snippet(body: str, terms: list[str], analyzer: Analyzer, size: int = 18
         return ""
     spans = _find_literal_spans(body, terms)
     used_literal_spans = bool(spans)
+    body_for_snippet = body
     if not spans:
-        spans = analyzer.find_term_spans(body, terms)
+        body_for_snippet = body[: size * 5]
+        spans = analyzer.find_term_spans(body_for_snippet, terms)
     start = 0
     if spans:
         first_start, first_end = spans[0]
         start = max(first_start - min(40, size // 2), 0)
         if start + size < first_end:
             start = max(first_end - size, 0)
-    snippet = body[start : start + size]
+    snippet = body_for_snippet[start : start + size]
     if start > 0:
         snippet = "..." + snippet
-    if start + size < len(body):
+    if start + size < len(body_for_snippet):
         snippet = snippet + "..."
     if used_literal_spans:
         return _highlight_literal_terms(snippet, terms)

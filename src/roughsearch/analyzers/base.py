@@ -28,11 +28,12 @@ class Analyzer(ABC):
     def normalize_query(self, query: str) -> list[str]:
         return self.tokenize(query)
 
-    def build_search_tokens(self, title: str, body: str) -> str:
-        title_tokens = self.tokenize(title)
-        body_tokens = self.tokenize(body)
+    def build_search_tokens_from_tokens(self, title_tokens: list[str], body_tokens: list[str]) -> str:
         weighted = title_tokens * 3 + body_tokens
         return " ".join(weighted)
+
+    def build_search_tokens(self, title: str, body: str) -> str:
+        return self.build_search_tokens_from_tokens(self.tokenize(title), self.tokenize(body))
 
     def find_term_spans(self, text: str, terms: Iterable[str]) -> list[tuple[int, int]]:
         normalized_terms = {term.lower() for term in terms if term}

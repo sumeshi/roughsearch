@@ -287,17 +287,13 @@ class JapaneseSudachiAnalyzer(Analyzer):
             offset += len(chunk)
         return spans
 
-    def build_search_tokens(self, title: str, body: str) -> str:
-        title_tokens = self.tokenize(title)
-        body_tokens = self.tokenize(body)
+    def build_search_tokens_from_tokens(self, title_tokens: list[str], body_tokens: list[str]) -> str:
         title_kanji_aliases = _kanji_aliases(title_tokens)
         body_kanji_aliases = _kanji_aliases(body_tokens)
-
         kanji_title = [token for token in title_tokens if not token.isascii()]
         romaji_title = [token for token in title_tokens if token.isascii()]
         kanji_body = [token for token in body_tokens if not token.isascii()]
         romaji_body = [token for token in body_tokens if token.isascii()]
-
         weighted = (
             kanji_title * 15 +
             title_kanji_aliases * 2 +
@@ -307,3 +303,6 @@ class JapaneseSudachiAnalyzer(Analyzer):
             romaji_body
         )
         return " ".join(weighted)
+
+    def build_search_tokens(self, title: str, body: str) -> str:
+        return self.build_search_tokens_from_tokens(self.tokenize(title), self.tokenize(body))

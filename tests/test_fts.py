@@ -71,3 +71,16 @@ def test_reanalyze_updates_existing_search_tokens(tmp_path):
         rs.reanalyze()
         result = rs.search("indo", language="ja")
     assert result.total == 1
+
+
+def test_search_with_source_filter_does_not_drop_matches_beyond_default_limit(tmp_path):
+    db_path = tmp_path / "docs.duckdb"
+    with Client(str(db_path), language="en", create=True) as rs:
+        for idx in range(10):
+            rs.add(f"keep-{idx}", title=f"Keep {idx}", body="common token", metadata={"source": "keep"})
+        for idx in range(600):
+            rs.add(f"skip-{idx}", title=f"Skip {idx}", body="common token", metadata={"source": "skip"})
+        rs.reindex()
+        result = rs.search("common", filters={"source": "keep"})
+    assert result.total == 10
+    assert all(hit.metadata["source"] == "keep" for hit in result.hits)

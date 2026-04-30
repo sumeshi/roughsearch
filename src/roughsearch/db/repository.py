@@ -123,29 +123,32 @@ class DocumentRepository:
         ).fetchone()
         return row is not None
 
-    def list_documents(self, language: str | None = None) -> list[StoredDocument]:
+    def list_documents(self, language: str | None = None, limit: int = 20) -> list[StoredDocument]:
         if language:
             rows = self.db.execute(
                 """
-                SELECT id, parent_id, chunk_id, chunk_index, title, heading_path, body, language,
-                       title_tokens, body_tokens, search_tokens, metadata_json, source_uri,
+                SELECT id, parent_id, chunk_id, chunk_index, title, heading_path, '' AS body, language,
+                       '' AS title_tokens, '' AS body_tokens, '' AS search_tokens, metadata_json, source_uri,
                        content_hash, document_length, created_at, updated_at, deleted_at
                 FROM documents
                 WHERE deleted_at IS NULL AND language = ?
                 ORDER BY updated_at DESC
+                LIMIT ?
                 """,
-                (language,),
+                (language, limit),
             ).fetchall()
         else:
             rows = self.db.execute(
                 """
-                SELECT id, parent_id, chunk_id, chunk_index, title, heading_path, body, language,
-                       title_tokens, body_tokens, search_tokens, metadata_json, source_uri,
+                SELECT id, parent_id, chunk_id, chunk_index, title, heading_path, '' AS body, language,
+                       '' AS title_tokens, '' AS body_tokens, '' AS search_tokens, metadata_json, source_uri,
                        content_hash, document_length, created_at, updated_at, deleted_at
                 FROM documents
                 WHERE deleted_at IS NULL
                 ORDER BY updated_at DESC
-                """
+                LIMIT ?
+                """,
+                (limit,),
             ).fetchall()
         return [self._row_to_document(row) for row in rows]
 
@@ -156,8 +159,9 @@ class DocumentRepository:
         rows = self.db.execute(
             f"""
             SELECT id, parent_id, chunk_id, chunk_index, title, heading_path, body, language,
-                   title_tokens, body_tokens, search_tokens, metadata_json, source_uri,
-                   content_hash, document_length, created_at, updated_at, deleted_at
+                   '' AS title_tokens, '' AS body_tokens, '' AS search_tokens,
+                   metadata_json, source_uri, content_hash, document_length,
+                   created_at, updated_at, deleted_at
             FROM documents
             WHERE deleted_at IS NULL AND id IN ({placeholders})
             """,
@@ -169,24 +173,29 @@ class DocumentRepository:
         self,
         query: str,
         language: str | None = None,
+        source: str | None = None,
         limit: int = 500,
-    ) -> list[tuple[str, float, datetime | None, datetime | None]]:
+    ) -> list[tuple[str, float, datetime | None, datetime | None, str | None, str]]:
+        """Phase 1: returns (id, score, updated_at, created_at, parent_id, metadata_json) without body."""
         sql = f"""
             SELECT
                 d.id,
                 {FTS_SCHEMA_NAME}.match_bm25(d.id, ?) AS score,
                 d.updated_at,
-                d.created_at
+                d.created_at,
+                d.parent_id,
+                d.metadata_json
             FROM documents d
             WHERE d.deleted_at IS NULL
               AND (? IS NULL OR d.language = ?)
+              AND (? IS NULL OR json_extract_string(d.metadata_json, '$.source') = ?)
               AND {FTS_SCHEMA_NAME}.match_bm25(d.id, ?) IS NOT NULL
             ORDER BY score DESC, d.updated_at DESC
             LIMIT ?
         """
-        params: list[Any] = [query, language, language, query, limit]
+        params: list[Any] = [query, language, language, source, source, query, limit]
         rows = self.db.execute(sql, tuple(params)).fetchall()
-        return [(row[0], float(row[1]), row[2], row[3]) for row in rows]
+        return [(row[0], float(row[1]), row[2], row[3], row[4], row[5]) for row in rows]
 
     def stats(self) -> dict[str, Any]:
         total_docs = self.db.execute(
@@ -207,43 +216,74 @@ class DocumentRepository:
         }
 
     def reanalyze(self, analyzers: dict[str, Analyzer], progress: bool = False) -> int:
-        rows = self.db.execute(
+        total = self.db.execute(
             """
-            SELECT id, title, body, language
+            SELECT COUNT(*)
             FROM documents
             WHERE deleted_at IS NULL
             """
-        ).fetchall()
-        if not rows:
+        ).fetchone()[0]
+        if not total:
             self.db.rebuild_fts_index()
             return 0
+
         now = utcnow()
-        iterator = rows
+        progress_bar = None
         if progress:
             from tqdm import tqdm
 
-            iterator = tqdm(rows, desc="Reanalyzing documents", unit="doc")
-        for doc_id, title, body, language in iterator:
-            analyzer = analyzers.get(language, analyzers[DEFAULT_LANGUAGE])
-            self.db.execute(
-                """
-                UPDATE documents
-                SET search_tokens = ?,
-                    title_tokens = ?,
-                    body_tokens = ?,
-                    updated_at = ?
-                WHERE id = ?
-                """,
-                (
-                    analyzer.build_search_tokens(title, body),
-                    analyzer.analyze(title).joined,
-                    analyzer.analyze(body).joined,
-                    now,
-                    doc_id,
-                ),
-            )
+            progress_bar = tqdm(total=total, desc="Reanalyzing documents", unit="doc")
+        processed = 0
+        batch_size = 100
+        last_id = ""
+        try:
+            while True:
+                rows = self.db.execute(
+                    """
+                    SELECT id, title, body, language
+                    FROM documents
+                    WHERE deleted_at IS NULL AND id > ?
+                    ORDER BY id
+                    LIMIT ?
+                    """,
+                    (last_id, batch_size),
+                ).fetchall()
+                if not rows:
+                    break
+                update_rows: list[tuple[str, str, str, datetime, str]] = []
+                for doc_id, title, body, language in rows:
+                    analyzer = analyzers.get(language, analyzers[DEFAULT_LANGUAGE])
+                    tt = analyzer.tokenize(title)
+                    bt = analyzer.tokenize(body)
+                    update_rows.append(
+                        (
+                            analyzer.build_search_tokens_from_tokens(tt, bt),
+                            " ".join(tt),
+                            " ".join(bt),
+                            now,
+                            doc_id,
+                        ),
+                    )
+                    processed += 1
+                    if progress_bar is not None:
+                        progress_bar.update(1)
+                self.db.executemany(
+                    """
+                    UPDATE documents
+                    SET search_tokens = ?,
+                        title_tokens = ?,
+                        body_tokens = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    update_rows,
+                )
+                last_id = rows[-1][0]
+        finally:
+            if progress_bar is not None:
+                progress_bar.close()
         self.db.rebuild_fts_index()
-        return len(rows)
+        return processed
 
     def optimize(self) -> None:
         self.db.execute("CHECKPOINT")

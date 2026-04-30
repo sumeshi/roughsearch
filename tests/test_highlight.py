@@ -40,3 +40,22 @@ def test_make_snippet_uses_literal_fast_path_before_analyzer_spans():
 
     snippet = make_snippet("Guide for search api usage", ["search"], DummyAnalyzer())
     assert "<mark>search</mark>" in snippet
+
+
+def test_make_snippet_limits_analyzer_fallback_to_preview_window():
+    captured: list[str] = []
+
+    class DummyAnalyzer(Analyzer):
+        language = "en"
+
+        def tokenize(self, text: str) -> list[str]:
+            return [text.lower()]
+
+        def find_term_spans(self, text: str, terms: list[str]) -> list[tuple[int, int]]:
+            captured.append(text)
+            return []
+
+    body = "a" * 1000
+    snippet = make_snippet(body, ["missing"], DummyAnalyzer(), size=40)
+    assert snippet.endswith("...")
+    assert captured[0] == "a" * 200
