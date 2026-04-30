@@ -68,6 +68,9 @@ When you want to connect to a running Roughsearch server and query it.
 import roughsearch
 
 rs = roughsearch.HttpClient("http://localhost:8080")
+rs.add("doc-001", title="Sky", body="blue sky", reindex=True)
+docs = rs.list_documents(limit=10)
+rs.update_document("doc-001", title="Sky v2", body="clear blue sky", reindex=True)
 results = rs.search("空")
 ```
 
@@ -177,15 +180,15 @@ with roughsearch.Client("notes.duckdb", language="ja") as rs:
 ```bash
 $ roughsearch serve docs.duckdb --port 8080 &
 
-$ curl -s -X POST http://localhost:8080/documents \
+$ curl -s -X POST "http://localhost:8080/documents?reindex=true" \
   -H "Content-Type: application/json" \
   -d '{"id":"1","title":"いろはにほへと","body":"あのイーハトーヴォのすきとおった風"}'
-
-$ curl -s -X POST http://localhost:8080/reindex
 
 $ curl -s -X POST http://localhost:8080/search \
   -H "Content-Type: application/json" \
   -d '{"query":"風","limit":5}' | python -m json.tool
+
+$ curl -s http://localhost:8080/documents?limit=10 | python -m json.tool
 ```
 
 ### Bulk Add
@@ -238,8 +241,11 @@ with roughsearch.Client("bulk.duckdb") as rs:
 | `GET` | `/stats` | Document counts by language |
 | `POST` | `/documents` | Add one document |
 | `POST` | `/documents/bulk` | Add multiple documents |
+| `GET` | `/documents` | List documents |
 | `GET` | `/documents/{id}` | Fetch a document by ID |
+| `PUT` | `/documents/{id}` | Update an existing document |
 | `DELETE` | `/documents/{id}` | Soft-delete a document |
+| `POST` | `/purge` | Physically delete soft-deleted documents |
 | `POST` | `/search` | Full-text search |
 | `POST` | `/reindex` | Rebuild the FTS index |
 | `POST` | `/optimize` | Run a DB checkpoint and compaction |
@@ -247,7 +253,7 @@ with roughsearch.Client("bulk.duckdb") as rs:
 
 ## Notes
 
-* **Reindexing is required after writes.** Documents added with `add()` are stored immediately, but they will not appear in search results until you call `reindex()`. This keeps bulk imports fast.
+* **Reindexing is required after writes unless you opt in per request.** Embedded `Client.add()` and `Client.add_documents()` still need `reindex()` by default. Over HTTP, `POST /documents`, `POST /documents/bulk`, and `PUT /documents/{id}` accept `?reindex=true` if you want the write reflected in search immediately.
 * **Assume a single writer.** DuckDB does not support concurrent writes. Run one server process and only one write operation at a time.
 * **It listens on localhost by default.** If you need external access, place it behind a reverse proxy such as nginx.
 

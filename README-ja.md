@@ -68,6 +68,9 @@ $ roughsearch serve docs.duckdb --port 8080
 import roughsearch
 
 rs = roughsearch.HttpClient("http://localhost:8080")
+rs.add("doc-001", title="空", body="青い空", reindex=True)
+docs = rs.list_documents(limit=10)
+rs.update_document("doc-001", title="空 v2", body="澄んだ青い空", reindex=True)
 results = rs.search("空")
 ```
 
@@ -178,15 +181,15 @@ with roughsearch.Client("notes.duckdb", language="ja") as rs:
 ```bash
 $ roughsearch serve docs.duckdb --port 8080 &
 
-$ curl -s -X POST http://localhost:8080/documents \
+$ curl -s -X POST "http://localhost:8080/documents?reindex=true" \
   -H "Content-Type: application/json" \
   -d '{"id":"1","title":"いろはにほへと","body":"あのイーハトーヴォのすきとおった風"}'
-
-$ curl -s -X POST http://localhost:8080/reindex
 
 $ curl -s -X POST http://localhost:8080/search \
   -H "Content-Type: application/json" \
   -d '{"query":"風","limit":5}' | python -m json.tool
+
+$ curl -s http://localhost:8080/documents?limit=10 | python -m json.tool
 ```
 
 ### 一括追加
@@ -239,8 +242,11 @@ with roughsearch.Client("bulk.duckdb") as rs:
 | `GET`    | `/stats`          | 言語別のドキュメント数       |
 | `POST`   | `/documents`      | 単一ドキュメントを追加       |
 | `POST`   | `/documents/bulk` | 複数ドキュメントを追加       |
+| `GET`    | `/documents`      | ドキュメント一覧を取得       |
 | `GET`    | `/documents/{id}` | ID でドキュメントを取得     |
+| `PUT`    | `/documents/{id}` | 既存ドキュメントを更新       |
 | `DELETE` | `/documents/{id}` | ドキュメントを論理削除       |
+| `POST`   | `/purge`          | 論理削除済みドキュメントを物理削除 |
 | `POST`   | `/search`         | 全文検索              |
 | `POST`   | `/reindex`        | FTS インデックスを再構築    |
 | `POST`   | `/optimize`       | DB のチェックポイント作成と圧縮 |
@@ -248,7 +254,7 @@ with roughsearch.Client("bulk.duckdb") as rs:
 
 ## 注意事項
 
-* **書き込み後は reindex が必要です。** `add()` したドキュメントはすぐに保存されますが、`reindex()` を呼ぶまで検索結果には表示されません。これにより、一括インポートを高速に保てます。
+* **書き込み後は基本的に reindex が必要です。** 組み込み `Client.add()` / `Client.add_documents()` はデフォルトでは `reindex()` が必要です。HTTP API では `POST /documents` / `POST /documents/bulk` / `PUT /documents/{id}` に `?reindex=true` を付けると、その書き込みをすぐ検索に反映できます。
 * **single writer 前提です。** DuckDB は同時書き込みをサポートしていません。サーバプロセスは 1 つ、書き込み処理も同時に 1 つにしてください。
 * **デフォルトでは localhost で起動します。** 外部に公開する場合は、nginx などのリバースプロキシを利用してください。
 
