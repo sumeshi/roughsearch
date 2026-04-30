@@ -278,6 +278,9 @@ class Client(BaseClient):
     def delete_document(self, doc_id: str) -> bool:
         return self.delete(doc_id)
 
+    def purge_deleted(self) -> int:
+        return self.repository.purge_deleted()
+
     def search(self, query: str | SearchQuery, **kwargs: Any) -> SearchResponse:
         if isinstance(query, SearchQuery):
             request = query if query.language is not None else query.model_copy(update={"language": self.language})

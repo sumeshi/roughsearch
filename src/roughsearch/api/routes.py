@@ -7,7 +7,9 @@ from roughsearch.api.dependencies import get_service
 from roughsearch.api.schemas import (
     BulkDocumentsIn,
     DocumentIn,
+    DocumentListOut,
     DocumentOut,
+    DocumentUpdateIn,
     OperationResponse,
     SearchQuery,
     SearchResponse,
@@ -29,18 +31,36 @@ async def stats(service: RoughSearch = Depends(get_service)) -> StatsResponse:
 
 
 @router.post("/documents", response_model=OperationResponse, status_code=status.HTTP_201_CREATED)
-async def add_document(payload: DocumentIn, service: RoughSearch = Depends(get_service)) -> OperationResponse:
+async def add_document(
+    payload: DocumentIn,
+    reindex: bool = False,
+    service: RoughSearch = Depends(get_service),
+) -> OperationResponse:
     data = payload.model_dump()
-    await anyio.to_thread.run_sync(lambda: service.add_document(**data))
+    await anyio.to_thread.run_sync(lambda: service.add_document(**data, reindex=reindex))
     return OperationResponse(count=1)
 
 
 @router.post("/documents/bulk", response_model=OperationResponse, status_code=status.HTTP_201_CREATED)
 async def add_documents_bulk(
-    payload: BulkDocumentsIn, service: RoughSearch = Depends(get_service)
+    payload: BulkDocumentsIn,
+    reindex: bool = False,
+    service: RoughSearch = Depends(get_service),
 ) -> OperationResponse:
-    count = await anyio.to_thread.run_sync(service.add_documents, [doc.model_dump() for doc in payload.documents])
+    count = await anyio.to_thread.run_sync(
+        lambda: service.add_documents([doc.model_dump() for doc in payload.documents], reindex=reindex)
+    )
     return OperationResponse(count=count)
+
+
+@router.get("/documents", response_model=list[DocumentListOut])
+async def list_documents(
+    language: str | None = None,
+    limit: int = 20,
+    service: RoughSearch = Depends(get_service),
+) -> list[DocumentListOut]:
+    documents = await anyio.to_thread.run_sync(lambda: service.list_documents(language=language, limit=limit))
+    return [DocumentListOut(**document) for document in documents]
 
 
 @router.get("/documents/{doc_id}", response_model=DocumentOut)
@@ -51,12 +71,34 @@ async def get_document(doc_id: str, service: RoughSearch = Depends(get_service))
     return DocumentOut(**document)
 
 
+@router.put("/documents/{doc_id}", response_model=OperationResponse)
+async def update_document(
+    doc_id: str,
+    payload: DocumentUpdateIn,
+    reindex: bool = False,
+    service: RoughSearch = Depends(get_service),
+) -> OperationResponse:
+    existing = await anyio.to_thread.run_sync(service.get_document, doc_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="document not found")
+    data = payload.model_dump()
+    data["id"] = doc_id
+    await anyio.to_thread.run_sync(lambda: service.add_document(**data, reindex=reindex))
+    return OperationResponse(count=1)
+
+
 @router.delete("/documents/{doc_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_document(doc_id: str, service: RoughSearch = Depends(get_service)) -> Response:
     deleted = await anyio.to_thread.run_sync(service.delete_document, doc_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="document not found")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/purge", response_model=OperationResponse)
+async def purge(service: RoughSearch = Depends(get_service)) -> OperationResponse:
+    count = await anyio.to_thread.run_sync(service.purge_deleted)
+    return OperationResponse(count=count)
 
 
 @router.post("/search", response_model=SearchResponse)

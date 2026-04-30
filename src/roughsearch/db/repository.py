@@ -123,6 +123,16 @@ class DocumentRepository:
         ).fetchone()
         return row is not None
 
+    def purge_deleted(self) -> int:
+        rows = self.db.execute(
+            """
+            DELETE FROM documents
+            WHERE deleted_at IS NOT NULL
+            RETURNING id
+            """
+        ).fetchall()
+        return len(rows)
+
     def list_documents(self, language: str | None = None, limit: int = 20) -> list[StoredDocument]:
         if language:
             rows = self.db.execute(
