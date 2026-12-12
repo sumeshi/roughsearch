@@ -12,8 +12,8 @@ dependencies = [
     "fastapi>=0.110",
     "httpx>=0.27",
     "pydantic>=2.0",
-    "sudachidict-full",
-    "sudachipy>=0.6",
+    "sudachidict-full>=20260116,<20261001",
+    "sudachipy>=0.6.11,<0.7",
     "tqdm>=4.66",
     "uvicorn>=0.29"
 ]
@@ -31,11 +31,25 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/roughsearch"]
+[tool.maturin]
+python-source = "src"
+module-name = "roughsearch._native"
+strip = true
+
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "rust/**/*.rs" },
+]
+
+[tool.uv.sources]
+# The PyPI sdist downloads the dictionary separately during its build.
+sudachidict-full = { url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20260116/sudachidict_full-20260116-py3-none-any.whl" }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

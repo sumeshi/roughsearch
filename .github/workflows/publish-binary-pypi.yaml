@@ -23,5 +23,5 @@ jobs:
 
     - name: Build and publish
       run: |
-        uv build
+        uv build -C 'build-args=--compatibility pypi'
         uv publish --token ${{secrets.PYPI_TOKEN}}

@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -570,7 +570,7 @@ wheels = [
 
 [[package]]
 name = "roughsearch"
-version = "0.1.2"
+version = "0.1.3"
 source = { editable = "." }
 dependencies = [
     { name = "anyio" },
@@ -600,8 +600,8 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.110" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "pydantic", specifier = ">=2.0" },
-    { name = "sudachidict-full" },
-    { name = "sudachipy", specifier = ">=0.6" },
+    { name = "sudachidict-full", url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20260116/sudachidict_full-20260116-py3-none-any.whl" },
+    { name = "sudachipy", specifier = ">=0.6.11,<0.7" },
     { name = "tqdm", specifier = ">=4.66" },
     { name = "uvicorn", specifier = ">=0.29" },
 ]
@@ -656,11 +656,16 @@ wheels = [
 [[package]]
 name = "sudachidict-full"
 version = "20260116"
-source = { registry = "https://pypi.org/simple" }
+source = { url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20260116/sudachidict_full-20260116-py3-none-any.whl" }
 dependencies = [
     { name = "sudachipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/d5/1a/0fb87898b06432be4a69643e2fa223eec1765a000f89868b75c1c81dfccd/sudachidict_full-20260116.tar.gz", hash = "sha256:e1962e77074eaf2854d8e7a28e5ddbc5839f0e13dc600e830e8975bc3893fc1a", size = 9060, upload-time = "2026-01-20T02:56:35.755Z" }
+wheels = [
+    { url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20260116/sudachidict_full-20260116-py3-none-any.whl", hash = "sha256:99f36841d595bfada7c23c3898e77152a5917c15441f9a764a993952e43bd24a" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "sudachipy", specifier = ">=0.5,<0.7" }]
 
 [[package]]
 name = "sudachipy"

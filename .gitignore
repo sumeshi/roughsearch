@@ -134,3 +134,7 @@ dmypy.json
 TASKS.md
 samples/*
 !samples/index.html
+
+# Rust and maturin
+/target/
+*.pyd
