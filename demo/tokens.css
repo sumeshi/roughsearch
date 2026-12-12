@@ -1,16 +1,9 @@
 html {scrollbar-gutter:stable}
-#tokens,#search {scroll-margin-top:160px}
-.tabs {align-self:stretch;display:flex;gap:26px;margin-left:52px}
-.tabs a {color:#65645e;font-weight:600;gap:8px;position:relative}
-.tabs a[aria-current],.tabs a:hover {color:var(--ink)}
-.tabs a[aria-current]::after {content:"";position:absolute;inset:auto 0 -1px;height:2px;background:currentColor}
-body:has(#search[hidden]) {--line:#e5e5e5;--ink:#191919;--muted:#636363;background:white}
-body:has(#search[hidden]) header {background:white}
-main:has(#search[hidden]) {max-width:920px;padding-bottom:26px}
+#tokens {scroll-margin-top:90px}
 .title-line,.edit-tools,.summary,.counts,.modes,.output-tools,.annotations,#legend,footer,#loading {display:flex;align-items:center}
 .title-line,.summary {justify-content:space-between}
-.title-line {margin:32px 0 18px}
-.title-line h1 {margin:0;font-size:32px;letter-spacing:-.035em}
+.title-line {margin:22px 0 14px}
+.title-line h1 {margin:0;font-size:25px;letter-spacing:0}
 .preset {cursor:pointer;gap:7px;border:1px solid var(--line);border-radius:8px;padding:6px 11px;font-weight:500;font-size:13px}
 .preset svg {position:static}
 .preset:focus-within {outline:2px solid var(--ink)}
@@ -26,7 +19,7 @@ main:has(#search[hidden]) {max-width:920px;padding-bottom:26px}
 #erase:hover:enabled {color:var(--ink)}
 #copy-input,#copy-output {padding:7px;border-radius:7px}
 #copy-input:hover:enabled,#copy-output:hover:enabled,.preset:hover {background:#f5f5f5;color:var(--ink)}
-.summary {margin:24px 0 26px}
+.summary {margin:18px 0 6px}
 .counts {gap:48px}
 .counts span {display:block;color:var(--muted);font-size:13px;font-weight:500}
 .counts output {display:block;font-size:32px;line-height:1.22;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
@@ -35,7 +28,7 @@ main:has(#search[hidden]) {max-width:920px;padding-bottom:26px}
 .modes span {font-size:12px;font-weight:500}
 .modes button:hover,.annotations button:hover,.colors:hover {color:var(--ink)}
 .modes button[aria-pressed=true] {color:var(--ink);background:white;box-shadow:0 1px 4px #0002}
-.output-tools {position:sticky;top:0;z-index:1;background:white;border-bottom:1px solid var(--line);color:var(--muted);gap:16px}
+.output-tools {border-bottom:1px solid var(--line);color:var(--muted);gap:16px}
 .annotations {gap:24px;margin-right:auto}
 .annotations button {font-size:14px;font-weight:500;position:relative;padding:10px 0}
 .annotations button[aria-pressed=true] {color:var(--ink);font-weight:600}
@@ -44,8 +37,8 @@ main:has(#search[hidden]) {max-width:920px;padding-bottom:26px}
 #copy-output {margin-right:-6px}
 
 /* Keep natural Japanese wrapping, including a token crossing the line end. */
-#rows {white-space:pre-wrap;overflow-wrap:anywhere;line-break:strict;margin:20px 0 0;font-size:18px;line-height:1.9;min-height:72px}
-.token {scroll-margin-block:60px 24px;display:inline;color:#161616;cursor:pointer;background:var(--fill);padding:2px 0;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+#rows {white-space:pre-wrap;overflow-wrap:anywhere;line-break:strict;margin:16px 0 0;font-size:18px;line-height:1.9;min-height:72px}
+.token {scroll-margin-block:118px 24px;display:inline;color:#161616;cursor:pointer;background:var(--fill);padding:2px 0;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .by-token .token:nth-child(7n+1),.blue {--fill:#bde4ff}
 .by-token .token:nth-child(7n+2),.violet {--fill:#d9c8ff}
 .by-token .token:nth-child(7n+3),.mint {--fill:#b5f1d8}
@@ -76,24 +69,14 @@ footer {gap:6px 18px;flex-wrap:wrap;color:var(--muted);padding:18px 0 0;margin-t
 #engine:disabled {opacity:1}
 #engine:not(:disabled) {color:var(--ink);font-weight:500}
 #engine:not(:disabled):hover,#licenses:hover {text-decoration:underline}
-#version {padding:0;margin:0;border:0;background:none}
 #licenses {margin-left:auto}
-dialog {max-height:85vh}
-dialog h3 {margin-top:16px;font-size:14px;font-weight:bold;color:var(--burnt)}
-dialog p {margin-top:6px}
 
-@media (max-width:940px) {
-  .tabs {margin-left:30px;gap:18px}
-}
 @media (max-width:760px) {
-  header .bar {height:auto;flex-wrap:wrap;padding-top:12px}
-  .tabs {order:3;width:100%;justify-content:center;margin:5px 0 0;gap:35px}
-  .tabs a {font-size:14px;justify-content:center;min-height:42px}
   .title-line {margin:20px 0 12px}
   .title-line h1 {font-size:26px}
   #sentence {padding:12px 13px 0}
   .edit-tools {padding:6px 6px 7px 13px;gap:5px}
-  .summary {margin:18px 0 12px}
+  .summary {margin:15px 0 3px}
   .counts {gap:22px}
   .counts output {font-size:26px}
   .counts span,.preset,#color-by {font-size:12px}
@@ -119,20 +102,75 @@ dialog p {margin-top:6px}
   #source {font-size:11px}
   .modes button {min-width:32px}
 }
-/* Search stays on the current token view, including readings and POS colors. */
-.find-bar,#find-examples,#weights,#weights span {display:flex;align-items:center}
-.find-bar {width:322px;gap:5px;padding:0 6px 0 10px;border:1px solid #dadada;border-radius:8px;height:35px}
-.find-bar:focus-within {border-color:#909090}
-.find-bar svg {width:16px;height:16px}
-#find {color:var(--ink);min-width:0;flex:1;padding:2px 3px;outline:none;border:0;font-size:14px;background:none}
-#find::-webkit-search-cancel-button {appearance:none}
-#find-count {font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.find-bar button {justify-content:center;width:23px;height:24px;border-radius:5px}
-.find-bar button:hover {background:#ededed;color:var(--ink)}
+
+/* A single query stays available while reading tokens and browsing documents. */
+.query-tools {position:sticky;top:0;background:#fff;z-index:2;padding:10px 0 6px}
+.find-bar,.query-info,.find-nav,#weights,#weights span {display:flex;align-items:center}
+.find-bar {gap:12px;padding:0 16px;border:1px solid #cfcfcf;border-radius:10px;height:49px}
+.find-bar:focus-within {border-color:#888;box-shadow:0 0 0 1px #0001}
+.find-bar>svg {width:21px;height:21px;color:#666}
+#query::placeholder {font-size:14px}
+#query {color:var(--ink);min-width:0;flex:1;padding:0;outline:none;border:none;font-size:16px;background:none;appearance:none}
+#query::-webkit-search-cancel-button {appearance:none}
+.find-bar .select {border-left:1px solid #ddd;padding-left:14px}
+.find-bar select {font-size:13px;font-weight:500}
+.find-bar .check {margin-left:6px}
+#clear,.find-nav button {justify-content:center;width:26px;height:27px;border-radius:6px;color:var(--muted)}
+#clear:hover,.find-nav button:hover,#doc-link:hover {background:#f2f2f2;color:var(--ink)}
+#clear svg,.find-nav svg,#doc-link svg {width:16px}
+.query-info {margin-top:8px;gap:8px;min-height:30px;font-size:12px;color:#595959}
+#doc-link {margin-left:auto;white-space:nowrap;gap:5px;padding:4px 6px;border-radius:6px}
+#doc-count,#find-count {font-variant-numeric:tabular-nums;white-space:nowrap}
+#find-count {margin-right:4px}
+#find-count:not(:empty)::before {content:"本文 ";color:var(--muted)}
 #find-prev {transform:rotate(180deg)}
-#find-examples {gap:5px}
-#find-examples button {background:#f5f5f5;width:auto;font-size:12px;padding:0 8px;color:#4b4b4b}
-#find-examples button:hover {background:#e6e6e6;color:var(--ink)}
+#examples {display:flex;flex-wrap:nowrap;overflow:auto;scrollbar-width:none;min-width:0;gap:6px;padding:2px 1px}
+#examples button {flex:none;font-size:12px;padding:3px 10px;white-space:nowrap;background:#f5f5f5;border-radius:6px;color:#4b4b4b}
+#examples button:hover {background:#e6e6e6;color:var(--ink)}
+#examples button:focus-visible {outline-offset:-2px}
+#restore {text-decoration:underline;text-underline-offset:3px}
+#search {margin:30px 0 0;padding:20px 0 0;border-top:1px solid var(--line);scroll-margin-top:112px}
+#search[aria-busy=true] .grid {opacity:.45;pointer-events:none}
+.grid:has(aside[hidden]) {display:block}
+.browse {padding:13px 16px;gap:16px}
+.browse strong {font-size:14px;font-weight:500;min-width:0;overflow-wrap:anywhere}
+.browse .label {width:95px;flex:none}
+.open-label {margin-left:auto;white-space:nowrap;font-size:12px;color:var(--muted)}
+#open-document {justify-content:center;width:100%;color:var(--ink);gap:6px;font-weight:500;font-size:13px;border-radius:7px;background:#f4f4f4;margin-bottom:16px;padding:7px}
+#open-document:hover {background:#e9e9e9}
+#open-document svg {width:14px;height:14px;transform:rotate(-45deg);color:inherit}
+@media (max-width:640px) {
+  .find-bar {height:44px;gap:6px;padding:0 9px}
+  .find-bar .select {padding-left:8px}
+  .find-bar select {font-size:12px;padding-right:18px}
+  .find-bar .check {font-size:12px;margin-left:0}
+  .query-info {gap:6px}
+  #doc-link {padding:4px 2px;gap:3px}
+  #examples button {padding-inline:8px}
+  .browse {padding:12px 8px;gap:10px}
+  .browse .label {width:auto;max-width:70px;font-size:11px}
+  .browse strong {font-size:13px}
+  #search {margin-top:20px;padding-top:14px}
+}
+@media (max-width:490px) {
+  .find-bar .check span {display:none}
+  .find-bar .check {padding:3px 6px;background:#f4f4f4;border-radius:6px;font-size:11px;white-space:nowrap}
+  .find-bar .check:has(:checked) {color:white;background:#333}
+  .find-bar .check:has(:focus-visible) {outline:2px solid var(--orange)}
+  .find-bar>svg {width:17px}
+  .title-line h1 {font-size:20px}
+  .preset {font-size:12px;padding:5px 8px;gap:4px}
+}
+@media (max-width:370px) {
+  .title-line h1 {font-size:17px}
+  .preset svg:first-child {display:none}
+  .find-bar {gap:3px;padding:0 6px}
+  .find-bar>svg {display:none}
+  #query::placeholder {font-size:12px}
+  #weights {column-gap:10px}
+  .browse .label {display:none}
+}
+
 #weights {flex-wrap:wrap;gap:6px 16px;margin-top:14px;color:var(--muted);font-size:12px}
 #weights span+span {gap:6px;color:#444}
 #weights b {color:var(--ink);font-size:13px}
@@ -141,17 +179,3 @@ dialog p {margin-top:6px}
 #rows.filtering .token.dim {opacity:calc(.35 * var(--strength))}
 #rows.filtering .token.match {box-shadow:inset 0 -1px currentColor}
 #rows.filtering .token.selected-match,#rows.filtering .token.active {outline:2px solid currentColor;outline-offset:1px}
-@media (max-width:800px) {
-  .output-tools {flex-wrap:wrap;padding-bottom:12px;gap:6px 12px}
-  .token {scroll-margin-block-start:118px}
-  .find-bar {order:1;width:100%;height:40px}
-  #find {font-size:16px}
-  .find-bar button {height:30px;width:28px}
-  #find-examples button {height:26px}
-}
-@media (max-width:370px) {
-  .output-tools {column-gap:4px}
-  .find-bar {gap:3px;padding-left:6px}
-  #find-examples button {padding-inline:5px}
-  #weights {column-gap:10px}
-}

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Tokenizer · roughsearch</title>
+  <title>テキスト解析と検索 · roughsearch</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="tokens.css">
@@ -12,7 +12,6 @@
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-    <symbol id="blocks" viewBox="0 0 24 24"><rect x="3" y="4" width="6" height="6" rx="1.5"/><rect x="13" y="4" width="8" height="6" rx="1.5"/><rect x="3" y="14" width="10" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></symbol>
     <symbol id="glass" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.5"/><path d="m16 16 5 5"/></symbol>
     <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14"/></symbol>
@@ -33,124 +32,112 @@
         <image href="roughsearch.svg" width="8000" height="4500"/>
       </svg>
     </a>
-    <div class="tabs">
-      <a href="#tokens" aria-current="page"><svg><use href="#blocks"/></svg>トークナイザー</a>
-      <a href="#search"><svg><use href="#glass"/></svg>文書検索</a>
-    </div>
     <nav>
-      <button id="help"><svg><use href="#book"/></svg>使い方</button>
       <a href="https://github.com/sumeshi/roughsearch" target="_blank" rel="noopener">GitHub <svg><use href="#arrow"/></svg></a>
     </nav>
   </div></header>
 
-  <main class="wrap">
-    <div id="tokens">
-      <div class="title-line">
-        <h1>Tokenizer</h1>
-        <label class="select preset">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#book"/></svg>
-          例文を選ぶ
-          <select id="presets" aria-label="例文を選ぶ"><option value="" disabled selected>例文を選ぶ</option></select>
-          <svg><use href="#down"/></svg>
-        </label>
-      </div>
-      <section class="editor">
-        <textarea id="sentence" aria-label="解析する文章" rows="6" placeholder="テキストを入力またはペースト" spellcheck="false"></textarea>
-        <div class="edit-tools">
-          <a id="source" href="https://www.aozora.gr.jp/cards/000081/card1935.html" target="_blank" rel="noopener" hidden>宮沢賢治『ポラーノの広場』<svg><use href="#arrow"/></svg></a>
-          <button id="erase">クリア</button>
-          <button id="copy-input" aria-label="入力文をコピー" title="入力文をコピー"><svg><use href="#copy"/></svg></button>
-        </div>
-      </section>
-      <section class="summary">
-        <div class="counts" aria-live="polite">
-          <div><span>トークン数</span><output id="count" for="sentence">–</output></div>
-          <div><span>文字数</span><output id="length" for="sentence">–</output></div>
-        </div>
-        <div class="modes" role="group" aria-label="Sudachi 分割モード">
-          <button aria-pressed="true" aria-label="A 短単位">A<span>短単位</span></button>
-          <button aria-pressed="false" aria-label="B 中単位">B<span>中単位</span></button>
-          <button aria-pressed="false" aria-label="C 長単位">C<span>長単位</span></button>
-        </div>
-      </section>
-      <section class="result" aria-label="分割結果">
-        <div class="output-tools">
-          <div class="annotations" role="group" aria-label="表示形式">
-            <button aria-pressed="true" data-label="surface">テキスト</button>
-            <button aria-pressed="false" data-label="reading">読み</button>
-            <button aria-pressed="false" data-label="romaji">ローマ字</button>
-          </div>
-          <div class="find-bar" role="search" aria-label="入力文を検索">
-            <svg><use href="#glass"/></svg>
-            <input id="find" type="search" maxlength="100" aria-label="本文を検索" placeholder="本文を検索" autocomplete="off" spellcheck="false">
-            <div id="find-examples" aria-label="検索例"></div>
-            <output id="find-count" for="find" aria-live="polite"></output>
-            <button id="find-prev" title="前の一致 (Shift + Enter)" aria-label="前の一致" hidden><svg><use href="#down"/></svg></button>
-            <button id="find-next" title="次の一致 (Enter)" aria-label="次の一致" hidden><svg><use href="#down"/></svg></button>
-            <button id="find-clear" title="検索をクリア (Esc)" aria-label="検索をクリア" hidden><svg><use href="#cross"/></svg></button>
-          </div>
-          <label class="select colors">
-            <select id="color-by" aria-label="色分け">
-              <option value="token">トークン別</option><option value="pos">品詞別</option>
-            </select>
-            <svg><use href="#down"/></svg>
-          </label>
-          <button id="copy-output" aria-label="分かち書きをコピー" title="分かち書きをコピー"><svg><use href="#copy"/></svg></button>
-        </div>
-        <div id="weights" hidden></div>
-        <div id="legend" aria-label="強調する品詞" hidden></div>
-        <div id="rows" aria-label="色分けしたトークン"></div>
-        <div id="inspect" role="tooltip" hidden></div>
-        <span id="notice" role="status"></span>
-      </section>
-    </div>
-    <div id="search" hidden>
-    <section class="hero">
-      <div class="eyebrow">PLAYGROUND</div>
-      <h1>文書検索</h1>
-      <p><span id="size"></span>件の文書を日本語・英語・ローマ字で検索できます。</p>
-    </section>
-    <form role="search">
-      <svg class="lens"><use href="#glass"/></svg>
-      <input id="query" type="search" maxlength="100" value="にんしょう" aria-label="検索語" placeholder="検索語を入力" autocomplete="off" spellcheck="false">
-      <button type="button" id="clear" aria-label="入力を消去"><svg><use href="#cross"/></svg></button>
-      <label class="select">
-        <select id="mode" aria-label="検索モード">
-          <option value="prefix">前方一致</option><option value="all">全語一致</option>
-          <option value="any">いずれか</option><option value="natural">自然文</option>
-          <option value="phrase">フレーズ</option>
-        </select>
+  <main class="wrap" id="tokens">
+    <div class="title-line">
+      <h1>テキスト解析と検索</h1>
+      <label class="select preset">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#book"/></svg>
+        例文を選ぶ
+        <select id="presets" aria-label="例文を選ぶ"><option value="" disabled selected>例文を選ぶ</option></select>
         <svg><use href="#down"/></svg>
       </label>
-    </form>
-    <div class="examples"><span>入力例</span><div id="examples"></div></div>
-    <div class="grid">
-      <section class="results">
-        <div class="tools">
-          <h2>検索結果 <span id="total" aria-live="polite"></span></h2>
-          <span class="time"><svg><use href="#timer"/></svg><span id="ms"></span></span>
-          <label class="select">
-            <select id="category" aria-label="カテゴリー"><option value="">すべて</option></select>
-            <svg><use href="#down"/></svg>
-          </label>
-          <label class="check"><input type="checkbox" id="fuzzy"><span></span>あいまい検索</label>
-        </div>
-        <div id="hits"></div>
-        <div class="paging" hidden><button id="prev">← 前へ</button><span id="range"></span><button id="next">次へ →</button></div>
-      </section>
-      <aside>
-        <div class="panel">
-          <h2><svg><use href="#stack"/></svg>一致の詳細</h2>
-          <div id="detail"></div>
-          <div class="suggest"><h3>入力候補</h3><div id="suggestions"></div></div>
-        </div>
-        <div class="sample">
-          <div><span><svg><use href="#code"/></svg>Python</span><button id="copy-python" aria-label="コードをコピー"><svg><use href="#copy"/></svg></button></div>
-          <pre><code id="python"></code></pre>
-        </div>
-      </aside>
     </div>
+    <section class="editor">
+      <textarea id="sentence" aria-label="解析する文章" rows="6" placeholder="テキストを入力またはペースト" spellcheck="false"></textarea>
+      <div class="edit-tools">
+        <a id="source" href="https://www.aozora.gr.jp/cards/000081/card1935.html" target="_blank" rel="noopener" hidden>宮沢賢治『ポラーノの広場』<svg><use href="#arrow"/></svg></a>
+        <button id="restore" hidden>元の本文に戻す</button>
+        <button id="erase">クリア</button>
+        <button id="copy-input" aria-label="入力文をコピー" title="入力文をコピー"><svg><use href="#copy"/></svg></button>
+      </div>
+    </section>
+    <section class="summary">
+      <div class="counts" aria-live="polite">
+        <div><span>トークン数</span><output id="count" for="sentence">–</output></div>
+        <div><span>文字数</span><output id="length" for="sentence">–</output></div>
+      </div>
+      <div class="modes" role="group" aria-label="Sudachi 分割モード">
+        <button aria-pressed="true" aria-label="A 短単位">A<span>短単位</span></button>
+        <button aria-pressed="false" aria-label="B 中単位">B<span>中単位</span></button>
+        <button aria-pressed="false" aria-label="C 長単位">C<span>長単位</span></button>
+      </div>
+    </section>
+    <div class="query-tools" role="search" aria-label="本文とサンプル文書を検索">
+      <div class="find-bar">
+        <svg><use href="#glass"/></svg>
+        <input id="query" type="search" maxlength="100" aria-label="検索語" placeholder="本文と文書を検索" autocomplete="off" spellcheck="false">
+        <button id="clear" title="検索をクリア (Esc)" aria-label="検索をクリア" hidden><svg><use href="#cross"/></svg></button>
+        <label class="select">
+          <select id="mode" aria-label="検索モード">
+            <option value="prefix">前方一致</option><option value="all">全語一致</option>
+            <option value="any">いずれか</option><option value="natural">自然文</option>
+            <option value="phrase">フレーズ</option>
+          </select>
+          <svg><use href="#down"/></svg>
+        </label>
+        <label class="check"><input type="checkbox" id="fuzzy" aria-label="あいまい検索"><span></span>あいまい</label>
+      </div>
+      <div class="query-info">
+        <div id="examples" aria-label="検索例"></div>
+        <div class="find-nav" hidden>
+          <output id="find-count" for="query" aria-label="本文中の一致" aria-live="polite"></output>
+          <button id="find-prev" title="前の一致 (Shift + Enter)" aria-label="前の一致" hidden><svg><use href="#down"/></svg></button>
+          <button id="find-next" title="次の一致 (Enter)" aria-label="次の一致" hidden><svg><use href="#down"/></svg></button>
+        </div>
+        <a id="doc-link" href="#search">文書 <span id="doc-count"></span><svg><use href="#down"/></svg></a>
+      </div>
     </div>
+    <section class="result" aria-label="分割結果">
+      <div class="output-tools">
+        <div class="annotations" role="group" aria-label="表示形式">
+          <button aria-pressed="true" data-label="surface">テキスト</button>
+          <button aria-pressed="false" data-label="reading">読み</button>
+          <button aria-pressed="false" data-label="romaji">ローマ字</button>
+        </div>
+        <label class="select colors">
+          <select id="color-by" aria-label="色分け">
+            <option value="token">トークン別</option><option value="pos">品詞別</option>
+          </select>
+          <svg><use href="#down"/></svg>
+        </label>
+        <button id="copy-output" aria-label="分かち書きをコピー" title="分かち書きをコピー"><svg><use href="#copy"/></svg></button>
+      </div>
+      <div id="weights" hidden></div>
+      <div id="legend" aria-label="強調する品詞" hidden></div>
+      <div id="rows" aria-label="色分けしたトークン"></div>
+      <div id="inspect" role="tooltip" hidden></div>
+      <span id="notice" role="status"></span>
+    </section>
+
+    <section id="search" aria-labelledby="doc-title">
+      <div class="grid">
+        <section class="results">
+          <div class="tools">
+            <h2 id="doc-title"><span id="doc-label">サンプル文書</span> <span id="total" aria-live="polite"></span></h2>
+            <span class="time"><svg><use href="#timer"/></svg><span id="ms"></span></span>
+            <label class="select">
+              <select id="category" aria-label="カテゴリー"><option value="">全カテゴリー</option></select>
+              <svg><use href="#down"/></svg>
+            </label>
+          </div>
+          <div id="hits"></div>
+          <div class="paging" hidden><button id="prev">← 前へ</button><span id="range"></span><button id="next">次へ →</button></div>
+        </section>
+        <aside hidden>
+          <div class="panel">
+            <h2><svg><use href="#stack"/></svg>一致の詳細</h2>
+            <div id="detail"></div>
+            <button id="open-document">この文書を解析 <svg><use href="#arrow"/></svg></button>
+            <div class="suggest"><h3>入力候補</h3><div id="suggestions"></div></div>
+          </div>
+        </aside>
+      </div>
+    </section>
     <div id="loading" hidden role="status">
       <span id="message"></span><progress max="1" aria-label="辞書の読み込み"></progress><button id="retry" hidden>再試行</button>
     </div>
@@ -161,24 +148,5 @@
       <a id="licenses" href="licenses.txt" hidden>ライセンス</a>
     </footer>
   </main>
-  <dialog>
-    <div class="bar"><h2>デモの使い方</h2><button aria-label="閉じる"><svg><use href="#cross"/></svg></button></div>
-    <h3>トークナイザー</h3>
-    <p>背景色の境目がトークンの区切りです。A は短い単位、B は中くらいの単位、C は複合語をまとめる長い単位です。色分けを「品詞別」にすると、同じ品詞の語をまとめて強調できます。</p>
-    <p>「本文を検索」に語を入力すると、一致スコアが高い語ほど濃く表示します。例文で「青」を検索すると「青」と「青い」の違いが見えます。Enter で次の一致、Shift + Enter で前の一致に移動し、Esc で検索を解除します。</p>
-    <p>語にカーソルを合わせるかタップすると、原形・読み・文字位置を確認できます。結果欄のコピーボタンで、表示中のトークンを空白区切りでコピーできます。</p>
-    <p>入力は 2 万文字までです。改行や空白は文字数に含まれます。トークン数は Sudachi の分割結果に基づくため、言語モデルの利用量の計算には使えません。</p>
-    <p id="engine-help"></p>
-    <h3>文書検索</h3>
-    <p>入力すると Roughsearch がサンプル文書を検索します。結果を選ぶと、一致した語の読み方や箇所を確認できます。</p>
-    <dl>
-      <dt>前方一致</dt><dd>最後の語を入力途中のまま検索します。</dd>
-      <dt>全語一致</dt><dd>すべての語を含む文書を探します。</dd>
-      <dt>いずれか</dt><dd>どれか一語が一致すると表示します。</dd>
-      <dt>自然文</dt><dd>文章から重要な語を抽出します。</dd>
-      <dt>フレーズ</dt><dd>語が同じ順番で隣り合う文書を探します。</dd>
-    </dl>
-    <p>あいまい検索では、3 文字以上の語の 1 文字の誤りを許容します。スコアは同じ検索結果の中で比較してください。所要時間は検索処理のみです。</p>
-  </dialog>
 </body>
 </html>

@@ -5,6 +5,7 @@ import hashlib
 import json
 import shutil
 import subprocess
+from dataclasses import astuple
 from importlib import metadata, resources
 from pathlib import Path
 
@@ -116,17 +117,43 @@ def build_engine() -> None:
     shutil.copyfile(ROOT / "LICENSE", SITE / "LICENSE.txt")
 
 
+def document_examples(documents: list, query: str) -> list:
+    """Precompute the same direct matches as worker.js for the instant examples."""
+    import roughsearch as rs
+
+    matcher = rs.compile(query)
+    results = []
+    for i, (_, title, body) in enumerate(documents):
+        text = title + "\n" + body
+        score = matcher.score(text)
+        if score:
+            matches = matcher.matches(text)
+            term = matches[0].text if matches else ""
+            results.append(
+                (
+                    i,
+                    score,
+                    [astuple(m) for m in matches],
+                    rs.reading(term),
+                    rs.romaji(term),
+                )
+            )
+    return results
+
+
 def build_site() -> None:
-    from server import DOCUMENTS, runtime
+    from server import runtime
 
     data = runtime()
-    data.update(documents=DOCUMENTS, dictionary=dictionary_files())
+    data["dictionary"] = dictionary_files()
+    data["documentExamples"] = {
+        query: document_examples(data["documents"], query) for query in data["queries"]
+    }
     for name in [
         "index.html",
         "_headers",
         "style.css",
         "tokens.css",
-        "landscape.svg",
         "roughsearch.svg",
         "app.js",
         "tokens.js",
@@ -188,14 +215,12 @@ def standalone() -> None:
     def read(name: str) -> str:
         return (SITE / name).read_text(encoding="utf-8")
 
-    def svg_url(name: str) -> str:
-        return "data:image/svg+xml;base64," + encode((SITE / name).read_bytes())
-
-    logo = svg_url("roughsearch.svg")
+    logo = "data:image/svg+xml;base64," + encode(
+        (SITE / "roughsearch.svg").read_bytes()
+    )
     page = read("index.html").replace('href="roughsearch.svg"', f'href="{logo}"')
-    art = svg_url("landscape.svg")
     for sheet in ["style.css", "tokens.css"]:
-        css = read(sheet).replace("url(landscape.svg)", f"url({art})")
+        css = read(sheet)
         page = page.replace(
             f'<link rel="stylesheet" href="{sheet}">', f"<style>{css}</style>"
         )

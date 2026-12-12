@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 from dataclasses import asdict, astuple
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import zip_longest
 from pathlib import Path
 from time import perf_counter
 from typing import cast
@@ -18,8 +20,31 @@ from roughsearch.index import SearchMode
 MODES: tuple[SplitMode, ...] = ("A", "B", "C")
 MAX_CHARACTERS = 20_000
 # 宮沢賢治「ポラーノの広場」序文（青空文庫、作品 ID 1935）
-POLANO = """あのイーハトーヴォのすきとおった風、夏でも底に冷たさをもつ青いそら、うつくしい森で飾られたモリーオ市、郊外のぎらぎらひかる草の波。
-　またそのなかでいっしょになったたくさんのひとたち、ファゼーロとロザーロ、羊飼のミーロや、顔の赤いこどもたち、地主のテーモ、山猫博士のボーガント・デストゥパーゴなど、いまこの暗い巨きな石の建物のなかで考えていると、みんなむかし風のなつかしい青い幻燈のように思われます。では、わたくしはいつかの小さなみだしをつけながら、しずかにあの年のイーハトーヴォの五月から十月までを書きつけましょう。"""
+# The same five excerpts form the two paragraphs in the editor.
+PASSAGES = [
+    (
+        "風とそら",
+        "あのイーハトーヴォのすきとおった風、夏でも底に冷たさをもつ青いそら、",
+    ),
+    ("市と郊外", "うつくしい森で飾られたモリーオ市、郊外のぎらぎらひかる草の波。"),
+    (
+        "ひとたち",
+        "またそのなかでいっしょになったたくさんのひとたち、ファゼーロとロザーロ、羊飼のミーロや、顔の赤いこどもたち、地主のテーモ、山猫博士のボーガント・デストゥパーゴなど、",
+    ),
+    (
+        "石の建物",
+        "いまこの暗い巨きな石の建物のなかで考えていると、みんなむかし風のなつかしい青い幻燈のように思われます。",
+    ),
+    (
+        "あの年の記録",
+        "では、わたくしはいつかの小さなみだしをつけながら、しずかにあの年のイーハトーヴォの五月から十月までを書きつけましょう。",
+    ),
+]
+POLANO = (
+    "".join(text for _, text in PASSAGES[:2])
+    + "\n　"
+    + "".join(text for _, text in PASSAGES[2:])
+)
 EXAMPLES = [
     ("ポラーノの広場", POLANO),
     ("複合語", "東京都で検索エンジンを作った。"),
@@ -27,80 +52,45 @@ EXAMPLES = [
     ("日英混在", "Python から OAuth2 の認証トークンを更新する。"),
     ("活用形", "昨日は雨だったので、家で本を読んでいました。"),
 ]
-DOCUMENTS = [
-    (
-        "ガイド",
-        "OAuth2 認証トークンの更新",
-        "有効期限が切れた認証トークンをリフレッシュする手順です。",
-    ),
-    (
-        "リファレンス",
-        "API キーによる認証",
-        "リクエストヘッダーに API キーを指定する認証方式を解説します。",
-    ),
-    (
-        "ガイド",
-        "二段階認証の設定",
-        "認証アプリとバックアップコードでアカウントを保護します。",
-    ),
-    (
-        "FAQ",
-        "ログインできない場合",
-        "パスワードや認証コードが有効かどうかを確認してください。",
-    ),
-    (
-        "リファレンス",
-        "認証エラー一覧",
-        "HTTP 401 と 403 の違いと対処方法を説明します。",
-    ),
-    (
-        "ガイド",
-        "Python SDK の導入",
-        "Python から認証情報を読み込み、API に接続します。",
-    ),
-    (
-        "FAQ",
-        "認証メールが届かない",
-        "迷惑メールフォルダとメールアドレスの入力内容を確認します。",
-    ),
-    (
-        "ガイド",
-        "シングルサインオン",
-        "外部プロバイダーによる認証で複数のサービスを利用できます。",
-    ),
-    (
-        "FAQ",
-        "ログインできる端末の数",
-        "一つのアカウントに登録できる端末は最大 5 台です。",
-    ),
-    (
-        "連絡先",
-        "佐藤太郎",
-        "山田商店の営業担当。法人向けのお問い合わせを受け付けます。",
-    ),
-    ("連絡先", "斎藤美咲", "東京支店で開発者向けのサポートを担当しています。"),
-    ("連絡先", "株式会社山田商店", "東京都渋谷区にある本店の住所と営業時間です。"),
-    ("連絡先", "東京オフィス", "東京都千代田区のミーティングスペースへのアクセス。"),
-    ("リファレンス", "Python の検索 API", "文字列の前方一致と読みを使った検索例です。"),
-    ("ガイド", "Python で全文検索", "日本語と英語が混在する文書の索引を作成します。"),
-    ("リファレンス", "REST API の仕様", "ページ分割と日付の範囲指定の使い方です。"),
-    ("FAQ", "申請の承認にかかる時間", "通常は申請から 2 営業日以内にご連絡します。"),
-    ("ガイド", "Rust で日本語を解析する", "Sudachi の辞書で名詞と読みを抽出します。"),
-    (
-        "ガイド",
-        "ワイヤレスイヤホンの接続",
-        "スマートフォンとイヤホンをペアリングします。",
-    ),
-    ("FAQ", "イヤホンから音が出ない", "接続先と音量の設定を確認してください。"),
+QUERIES = [
+    "青",
+    "モリ",
+    "いーは",
+    "佐藤",
+    "認証",
+    "にんしょう",
+    "認証 トークン",
+    "にんsh",
+    "パイソン",
+    "ログインできない",
 ]
 ROOT = Path(__file__).parent
+
+
+def load_documents() -> list[tuple[str, str, str]]:
+    """Interleave categories so the first page shows a sample of each."""
+    groups = {
+        "文学": [("文学", f"ポラーノの広場・{name}", text) for name, text in PASSAGES]
+    }
+    with (ROOT / "documents.tsv").open(encoding="utf-8", newline="") as source:
+        for category, title, body in csv.reader(source, delimiter="\t"):
+            groups.setdefault(category, []).append((category, title, body))
+    return [
+        doc
+        for batch in zip_longest(*groups.values())
+        for doc in batch
+        if doc is not None
+    ]
+
+
+DOCUMENTS = load_documents()
+
 STATIC = {
     "/": ("index.html", "text/html"),
     "/tokens.css": ("tokens.css", "text/css"),
     "/tokens.js": ("tokens.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
-    "/landscape.svg": ("landscape.svg", "image/svg+xml"),
     "/roughsearch.svg": ("roughsearch.svg", "image/svg+xml"),
 }
 
@@ -111,19 +101,28 @@ def analyze(text: str) -> list:
     return [[astuple(token) for token in rs.analyze(text, mode=mode)] for mode in MODES]
 
 
-def find_matches(text: str, query: str) -> list[tuple[str, int, int, float]]:
+def find_matches(
+    text: str, query: str, mode: SearchMode = "prefix", fuzzy: bool = False
+) -> list[tuple[str, int, int, float]]:
     if len(text) > MAX_CHARACTERS or len(query) > 100:
         raise ValueError("文章または検索語が長すぎます。")
-    return [(m.kind, m.start, m.end, m.score) for m in rs.compile(query).matches(text)]
+    matcher = rs.compile(query, mode=mode, fuzzy=fuzzy)
+    return [(m.kind, m.start, m.end, m.score) for m in matcher.matches(text)]
 
 
 def runtime() -> dict:
     return {
         "version": rs.__version__,
         "maxCharacters": MAX_CHARACTERS,
-        "findExamples": {q: find_matches(POLANO, q) for q in ("青", "モリ", "いーは")},
+        "documents": DOCUMENTS,
+        "queries": QUERIES,
         "examples": [
-            {"label": label, "text": text, "tokens": analyze(text)}
+            {
+                "label": label,
+                "text": text,
+                "tokens": analyze(text),
+                "matches": {q: find_matches(text, q) for q in QUERIES},
+            }
             for label, text in EXAMPLES
         ],
     }
@@ -217,8 +216,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             text = self.rfile.read(length).decode("utf-8")
             if url.path == "/find":
-                query = dict(parse_qsl(url.query, max_num_fields=1)).get("q", "")
-                result = {"matches": find_matches(text, query)}
+                params = dict(parse_qsl(url.query, max_num_fields=3))
+                result = {
+                    "matches": find_matches(
+                        text,
+                        params.get("q", ""),
+                        cast(SearchMode, params.get("mode", "prefix")),
+                        params.get("fuzzy") == "1",
+                    )
+                }
             else:
                 result = {"tokens": analyze(text)}
             data = json.dumps(result, ensure_ascii=False).encode()

@@ -109,7 +109,9 @@ function startWorker() {
 async function requestData(kind, params, signal) {
   if (!runtime) throw new Error("Not initialized");
   if (!runtime.dictionary) {
-    const url = kind === "find" ? "find?" + new URLSearchParams({ q: params.get("q") }) : kind;
+    const search = new URLSearchParams(params);
+    search.delete("text");
+    const url = kind === "find" ? "find?" + search : kind;
     const response =
       kind === "search"
         ? await fetch(kind + "?" + params, { signal })
@@ -281,7 +283,6 @@ async function copyText(text, message) {
 
 // Search the whole source once. All three split modes share code point offsets,
 // even when one match crosses several tokens or covers part of a compound.
-const findInput = $("#find");
 const shaded = new Map();
 let finding, findTimer;
 
@@ -301,7 +302,7 @@ function paintMatches() {
   weights.replaceChildren();
   weights.hidden = true;
   const ranges = finding?.ranges;
-  rows.classList.toggle("filtering", !!ranges);
+  rows.classList.toggle("filtering", !!ranges?.length);
   $("#find-prev").hidden = $("#find-next").hidden = !ranges?.length;
   const count = $("#find-count");
   if (!ranges) {
@@ -354,11 +355,9 @@ function setRanges(matches) {
 
 function refreshFind() {
   const text = sentence.value;
-  const q = findInput.value.trimStart();
-  const original = text === runtime.examples[0].text;
-  $("#find-examples").hidden = !!findInput.value || !original;
-  $("#find-clear").hidden = !findInput.value;
-  if (current.length && finding?.q === q && finding.text === text && !finding.failed) {
+  const options = queryOptions();
+  const key = new URLSearchParams(options).toString();
+  if (current.length && finding?.key === key && finding.text === text && !finding.failed) {
     paintMatches();
     return;
   }
@@ -366,20 +365,21 @@ function refreshFind() {
   clearTimeout(findTimer);
   finding?.controller.abort();
   finding = undefined;
-  if (!q || !current.length) {
+  if (!options.q || !current.length) {
     paintMatches();
     return;
   }
-  finding = { q, text, controller: new AbortController(), status: "検索中…", active: -1 };
+  finding = { key, text, controller: new AbortController(), status: "検索中…", active: -1 };
   if (!current[split].length) return setRanges([]);
-  if (original && Object.hasOwn(runtime.findExamples, q)) {
-    return setRanges(runtime.findExamples[q]);
+  const example = runtime.examples.find((e) => e.text === text);
+  if (example && isDefaultQuery(options) && Object.hasOwn(example.matches, options.q)) {
+    return setRanges(example.matches[options.q]);
   }
   paintMatches();
   const { signal } = finding.controller;
   findTimer = setTimeout(async () => {
     try {
-      const result = await requestData("find", new URLSearchParams({ q, text }), signal);
+      const result = await requestData("find", new URLSearchParams({ ...options, text }), signal);
       if (!signal.aborted) setRanges(result.matches);
     } catch {
       if (signal.aborted) return;
@@ -406,31 +406,6 @@ function moveMatch(step) {
   selectRange((base + step + n) % n);
   const index = finding.ranges[finding.active].first;
   rows.children[index]?.scrollIntoView({ block: "nearest" });
-}
-
-function setFind(value) {
-  findInput.value = value;
-  findInput.focus();
-  refreshFind();
-}
-
-function initFind() {
-  for (const q of Object.keys(runtime.findExamples)) {
-    const button = node("button", q);
-    button.onclick = () => setFind(q);
-    $("#find-examples").append(button);
-  }
-  findInput.oninput = refreshFind;
-  findInput.onkeydown = (e) => {
-    if (e.isComposing) return;
-    if (e.key === "Enter") {
-      e.preventDefault();
-      moveMatch(e.shiftKey ? -1 : 1);
-    } else if (e.key === "Escape") setFind("");
-  };
-  $("#find-clear").onclick = () => setFind("");
-  $("#find-next").onclick = () => moveMatch(1);
-  $("#find-prev").onclick = () => moveMatch(-1);
 }
 
 function draw() {
@@ -485,7 +460,7 @@ function analyze() {
   const text = sentence.value;
   const length = Array.from(text).length;
   $("#length").value = length.toLocaleString("ja-JP");
-  $("#source").hidden = text !== runtime.examples[0].text;
+  $("#source").hidden = savedText !== undefined || text !== runtime.examples[0].text;
   $("#erase").disabled = $("#copy-input").disabled = !length;
   const example = runtime.examples.find((e) => e.text === text);
   if (length > runtime.maxCharacters) {
@@ -534,27 +509,24 @@ function buttonGroup(selector, choose) {
   });
 }
 
-function switchTab() {
-  dismiss();
-  const search = location.hash === "#search";
-  $("#tokens").hidden = search;
-  $("#search").hidden = !search;
-  document.title = (search ? "文書検索" : "Tokenizer") + " · roughsearch";
-  document.querySelectorAll(".tabs a").forEach((a) => {
-    if (a.hash === (search ? "#search" : "#tokens")) a.setAttribute("aria-current", "page");
-    else a.removeAttribute("aria-current");
-  });
-  if (search && !data) {
-    if (runtime.documents) $("#size").textContent = runtime.documents.length;
-    schedule(0);
-  }
-  window.scrollTo(0, 0);
+let savedText;
+
+function showText(text) {
+  sentence.value = text;
+  $("#restore").hidden = savedText === undefined;
+  analyze();
+  $("#tokens").scrollIntoView();
+}
+
+function openDocument(hit) {
+  savedText ??= sentence.value;
+  showText(hit.title + "\n" + hit.body);
 }
 
 async function boot() {
   runtime = packed ? JSON.parse(packed.textContent) : await (await fetch("runtime.json")).json();
   $("#version").textContent = "v" + runtime.version;
-  initFind();
+  initSearch();
   sentence.value = runtime.examples[0].text;
   const presets = $("#presets");
   runtime.examples.forEach((example, index) => presets.add(new Option(example.label, index)));
@@ -565,6 +537,11 @@ async function boot() {
   };
   $("#color-by").onchange = draw;
   sentence.oninput = analyze;
+  $("#restore").onclick = () => {
+    const text = savedText;
+    savedText = undefined;
+    showText(text);
+  };
   $("#erase").onclick = () => {
     sentence.value = "";
     sentence.focus();
@@ -583,9 +560,7 @@ async function boot() {
     engineButton.disabled = false;
     engineButton.title = packed
       ? "辞書はこのファイルに含まれています"
-      : "自由入力や文書検索でも自動で起動し、初回に辞書をダウンロードします。";
-    $("#engine-help").textContent =
-      "例文と検索例は事前に解析済みです。その他の入力や文書検索では SudachiDict Core を読み込み、ブラウザ内で処理します。入力は送信されません。検索には rs.compile() と同じ照合処理を使います。";
+      : "例文や検索例以外の入力で自動的に起動し、初回に辞書をダウンロードします。";
     $("#licenses").hidden = false;
     if (packed)
       $("#licenses").href = URL.createObjectURL(
@@ -594,21 +569,17 @@ async function boot() {
     engineButton.onclick = $("#retry").onclick = async () => {
       try {
         await startWorker();
-        if ($("#search").hidden) analyze();
-        else schedule(0);
+        analyze();
+        scheduleDocuments(0);
       } catch {
         /* retry is available in the status panel */
       }
     };
   } else {
-    engineButton.textContent = "Python · ローカル実行";
+    engineButton.textContent = "ローカルで実行中";
     engineButton.classList.add("online");
-    $("#engine-help").textContent =
-      "ローカルの Python サーバーで解析し、文書検索には rs.Index() を使います。";
   }
-  window.addEventListener("hashchange", switchTab);
   analyze();
-  switchTab();
 }
 
 boot().catch((error) => {

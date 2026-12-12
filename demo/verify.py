@@ -30,6 +30,18 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
     rows = page.locator("#rows")
     tokens = rows.locator(".token")
     expect(tokens).to_have_count(139)
+    expect(page.get_by_role("searchbox")).to_have_count(1)
+    expect(page.locator("nav a")).to_have_text("GitHub")
+    expect(page.locator("dialog, nav button, #python")).to_have_count(0)
+    total = page.locator("#total")
+    hits = page.locator(".hit")
+    expect(total).to_have_text("100")
+    expect(hits).to_have_count(10)
+    assert len(set(hits.locator(".label").all_text_contents())) == 10
+    page.locator("#next").click()
+    expect(page.locator("#range")).to_have_text("11–20 / 100")
+    page.locator("#prev").click()
+    expect(page.locator("#range")).to_have_text("1–10 / 100")
     example = page.input_value("#sentence")
     assert example.startswith("あのイーハトーヴォ") and "\n　また" in example
     expect(page.locator("#length")).to_have_text("259")
@@ -59,30 +71,57 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
     assert rows.text_content() == example
     for width in (320, 390, 768, 1024, 1360):
         page.set_viewport_size({"width": width, "height": 850})
+        assert page.locator("#examples").evaluate("el => el.offsetHeight < 45")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
             width
         )
     matches = rows.locator(".match")
     count = page.locator("#find-count")
     opacity = "els => els.map(t => Number(getComputedStyle(t).opacity))"
-    page.locator("#find-examples button", has_text="青").click()
+    page.locator("#examples button", has_text="青").click()
     expect(count).to_have_text("2 件")
+    expect(total).to_have_text("5")
+    expect(page.locator("#doc-count")).to_have_text("5 件")
+    expect(hits).to_have_count(5)
+    expect(page.locator("#search")).to_be_visible()
+    expect(rows).to_be_visible()
+    page.select_option("#category", "文学")
+    expect(total).to_have_text("2")
+    expect(hits).to_have_count(2)
+    assert all(t in example for t in hits.locator(".excerpt").all_text_contents())
     assert matches.all_text_contents() == ["青", "青い"]
     exact, prefix = matches.evaluate_all(opacity)
     assert exact == 1 and exact > prefix > tokens.first.evaluate_all(opacity)[0] > 0
     assert page.locator("#weights b").all_text_contents() == ["16", "8"]
     matches.last.hover()
     expect(page.locator("#inspect")).to_contain_text("前方一致 · 8")
-    page.press("#find", "Enter")
+    page.press("#query", "Enter")
     expect(rows.locator(".selected-match")).to_have_text("青")
-    page.press("#find", "Shift+Enter")
+    page.press("#query", "Shift+Enter")
     expect(rows.locator(".selected-match")).to_have_text("青い")
-    page.fill("#find", "モリ")
+    page.fill("#query", "モリ")
+    expect(total).to_have_text("1")
     assert matches.all_text_contents() == ["森", "モリーオ"]
     reading, other_prefix = matches.evaluate_all(opacity)
     assert reading < other_prefix == prefix
-    page.press("#find", "Escape")
+    page.press("#query", "Escape")
     assert set(tokens.evaluate_all(opacity)) == {1}
+    expect(total).to_have_text("100")
+    page.locator("#examples button", has_text="佐藤").click()
+    expect(total).to_have_text("3")
+    expect(count).to_have_text("0 件")
+    expect(hits.locator("mark")).to_have_text(["佐藤", "砂糖", "砂糖"])
+    page.select_option("#presets", label="日英混在")
+    page.fill("#query", "にんしょう")
+    expect(matches).to_have_text("認証")
+    expect(total).to_have_text("12")
+    page.locator("#next").click()
+    expect(page.locator("#range")).to_have_text("6–10 / 12")
+    page.locator("#next").click()
+    expect(page.locator("#range")).to_have_text("11–12 / 12")
+    expect(page.locator("#next")).to_be_disabled()
+    page.press("#query", "Escape")
+    expect(total).to_have_text("100")
     assert not any(".bin" in r or ".wasm" in r for r in requests)
     if standalone:
         assert [r for r in requests if r.startswith("http")] == [url]
@@ -123,7 +162,7 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
     assert not rows.locator("b").count()
     assert tokens.all_text_contents() == rs.tokenize(long_text, mode="C")
     # Match by source offsets across multiple tokens, not by displayed label.
-    page.fill("#find", "ごがつ")
+    page.fill("#query", "ごがつ")
     expect(count).to_have_text("8 件")
     assert matches.all_text_contents() == ["五", "月"] * 8
     assert set(matches.evaluate_all(opacity)) == {reading}
@@ -131,17 +170,17 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
     modes.first.click()
     expect(matches).to_have_count(16)
     page.locator('[data-label="surface"]').click()
-    page.fill("#find", "イーハトーヴォ イー")
+    page.fill("#query", "イーハトーヴォ イー")
     expect(count).to_have_text("16 件")
     assert matches.all_text_contents() == ["イーハトーヴォ"] * 16
     assert set(matches.evaluate_all(opacity)) == {exact}
     page.fill("#sentence", "🍣 認証トークンを更新")
     expect(count).to_have_text("0 件")
-    page.fill("#find", "証ト")
+    page.fill("#query", "証ト")
     expect(count).to_have_text("1 件")
     assert matches.all_text_contents() == ["認証", "トークン"]
     assert 0 < matches.first.evaluate_all(opacity)[0] < reading
-    page.locator("#find-clear").click()
+    page.locator("#clear").click()
     expect(page.locator("#weights")).to_be_hidden()
     assert set(tokens.evaluate_all(opacity)) == {1}
     page.fill("#sentence", "a" * 20_001)
@@ -153,17 +192,45 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
     page.fill("#sentence", "すもももももももものうち")
     expect(tokens.first).to_have_text("すもも")
 
-    page.locator('.tabs a[href="#search"]').click()
-    expect(page.locator(".hit")).to_have_count(5)
-    page.locator("#next").click()
-    expect(page.locator("#range")).to_contain_text("6–")
+    original = "🍣 認証トークンを更新"
+    page.fill("#sentence", original)
+    page.fill("#query", "認証 トークン")
+    expect(total).to_have_text("2")
+    expect(matches).to_have_text(["認証", "トークン"])
+    hits.last.click()
+    chosen = hits.last
+    preview = (
+        chosen.locator("strong").inner_text()
+        + "\n"
+        + chosen.locator(".excerpt").inner_text()
+    )
+    page.locator("#open-document").click()
+    expect(page.locator("#sentence")).to_have_value(preview)
+    expect(rows).to_contain_text("有効期限")
+    page.locator("#restore").click()
+    expect(page.locator("#sentence")).to_have_value(original)
+    expect(page.locator("#query")).to_have_value("認証 トークン")
+    expect(matches).to_have_text(["認証", "トークン"])
+
+    page.fill("#sentence", "Python SDK")
+    page.fill("#query", "pyhton")
+    expect(count).to_have_text("0 件")
+    expect(total).to_have_text("0")
+    page.locator(".check").click()
+    expect(matches).to_have_text("Python")
+    expect(total).to_have_text("5")
+    page.select_option("#mode", "phrase")
+    expect(page.locator("#fuzzy")).to_be_disabled()
+    expect(count).to_have_text("0 件")
+    expect(total).to_have_text("0")
+    page.select_option("#mode", "prefix")
     for q, term in [
         ("さとうたろう", "佐藤太郎"),
         ("にんsh", "認証"),
         ("tokyo", "東京"),
     ]:
         page.fill("#query", q)
-        expect(page.locator("#python")).to_contain_text(q)
+        expect(page.locator("#search")).not_to_have_attribute("aria-busy", "true")
         hit = page.locator(".hit").first
         expect(hit).to_contain_text(term)
         text = (

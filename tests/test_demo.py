@@ -1,4 +1,5 @@
 import json
+from collections import Counter
 from pathlib import Path
 from runpy import run_path
 from threading import Thread
@@ -13,15 +14,26 @@ def test_playground_queries_real_index():
     query = demo["run_query"]
     with demo["build_index"]() as index:
         result = query(index, {"q": "にんしょう"})
-        assert result["total"] > len(result["hits"]) == 5
-        first = {hit["id"] for hit in result["hits"]}
-        for spelling in ("認証", "ninshou", "にんsh"):
+        assert result["total"] == 12
+        assert len(result["hits"]) == 5
+
+        def ids(spelling):
             page = query(index, {"q": spelling})
             assert page["total"] == result["total"]
-            assert first == {hit["id"] for hit in page["hits"]}
-        second = query(index, {"q": "にんしょう", "cursor": result["cursor"]})
-        assert first.isdisjoint(hit["id"] for hit in second["hits"])
-        assert len(second["hits"]) + len(first) == result["total"]
+            found = set()
+            while True:
+                for hit in page["hits"]:
+                    assert hit["id"] not in found
+                    found.add(hit["id"])
+                if page["cursor"] is None:
+                    break
+                page = query(index, {"q": spelling, "cursor": page["cursor"]})
+            assert len(found) == result["total"]
+            return found
+
+        expected = ids("にんしょう")
+        for spelling in ("認証", "ninshou", "にんsh"):
+            assert ids(spelling) == expected
         assert (
             query(index, {"q": "にんしょう", "category": "FAQ"})["total"]
             == result["facets"]["FAQ"]
@@ -29,7 +41,11 @@ def test_playground_queries_real_index():
         assert query(index, {"q": "さとうたろう"})["hits"][0]["title"] == "佐藤太郎"
         filtered = query(index, {"q": "佐藤", "category": "FAQ"})
         assert filtered["total"] == 0
-        assert filtered["facets"] == {"連絡先": 1, "FAQ": 0}
+        assert filtered["facets"] == {"連絡先": 1, "レシピ": 2, "FAQ": 0}
+        assert query(index, {"q": "青"})["total"] == 5
+        literature = query(index, {"q": "青", "category": "文学"})
+        assert len(literature["hits"]) == 2
+        assert all(hit["body"] in demo["POLANO"] for hit in literature["hits"])
         with pytest.raises(ValueError):
             query(index, {"q": "文" * 101})
 
@@ -39,7 +55,12 @@ def test_playground_compares_token_spans_and_example_modes():
     runtime = demo["runtime"]()
     polano = runtime["examples"][0]
     assert len(polano["text"]) == 259
-    assert runtime["findExamples"]["青"] == [
+    documents = runtime["documents"]
+    assert len(documents) == len({title for _, title, _ in documents}) == 100
+    categories = Counter(group for group, _, _ in documents)
+    assert len(categories) == 10 and set(categories.values()) == {10}
+    assert {group for group, _, _ in documents[:10]} == set(categories)
+    assert polano["matches"]["青"] == [
         ("exact", 29, 30, 16.0),
         ("prefix", 186, 188, 8.0),
     ]
@@ -56,6 +77,7 @@ def test_playground_compares_token_spans_and_example_modes():
     assert primary[1][0][0] == "東京都"
     assert primary[2][2][0] == "検索エンジン"
     for example in runtime["examples"]:
+        assert list(example["matches"]) == runtime["queries"]
         for line in example["tokens"]:
             for token in line:
                 assert example["text"][token[7] : token[8]] == token[0]
@@ -89,6 +111,21 @@ def test_playground_analyzes_long_japanese_post():
                 ("森", 4.0),
                 ("モリーオ", 8.0),
             ] * 30
+            for params, expected in (
+                (
+                    {"q": "pyhton", "mode": "prefix", "fuzzy": "1"},
+                    [["fuzzy", 0, 6, 0.5]],
+                ),
+                ({"q": "pyhton", "mode": "phrase", "fuzzy": "0"}, []),
+                ({"q": "SDK Python", "mode": "phrase", "fuzzy": "0"}, []),
+                (
+                    {"q": "SDK Python", "mode": "all", "fuzzy": "0"},
+                    [["exact", 0, 6, 16.0], ["exact", 7, 10, 16.0]],
+                ),
+            ):
+                url = f"http://127.0.0.1:{server.server_port}/find?" + urlencode(params)
+                with urlopen(url, data=b"Python SDK", timeout=10) as response:
+                    assert json.load(response)["matches"] == expected
             assert len(lines) == 3
             for line in lines:
                 assert line[-1][8] == len(text) - 1

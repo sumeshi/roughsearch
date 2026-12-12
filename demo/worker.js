@@ -1,12 +1,10 @@
 // This module is used by the static site only. All user text stays in this worker.
 import init, { Dictionary } from "./engine/roughsearch.js";
 
-let engine, documents, version;
-const pageSize = 5;
+let engine, documents;
 
 async function load(runtime, packed) {
   documents = runtime.documents;
-  version = runtime.version;
   if (packed) {
     await init({ module_or_path: packed.wasm });
   } else {
@@ -45,8 +43,8 @@ async function load(runtime, packed) {
   postMessage({ kind: "ready" });
 }
 
-function findMatches({ q, text }) {
-  const matcher = engine.compile(q, "prefix", false);
+function findMatches({ q, text, mode, fuzzy }) {
+  const matcher = engine.compile(q, mode, fuzzy === "1");
   try {
     const [, reasons] = JSON.parse(matcher.inspect(text));
     return { matches: reasons.map(([, kind, , , start, end, score]) => [kind, start, end, score]) };
@@ -55,66 +53,24 @@ function findMatches({ q, text }) {
   }
 }
 
-function search({ q, mode, fuzzy, category, cursor }) {
+function search({ q, mode, fuzzy }) {
   const start = performance.now();
   const matcher = engine.compile(q, mode, fuzzy === "1");
-  const results = [],
-    facets = {};
+  const results = [];
   try {
-    for (const [id, [group, title, body]] of documents.entries()) {
+    for (const [id, [, title, body]] of documents.entries()) {
       const [score, reasons] = JSON.parse(matcher.inspect(title + "\n" + body));
       if (!score) continue;
-      facets[group] = (facets[group] || 0) + 1;
-      if (category && group !== category) continue;
-      // Our direct matcher sees one string. Project its code point ranges
-      // back onto the two displayed fields, including multi-line phrases.
-      const matches = [];
-      const length = Array.from(title).length;
-      for (const [, kind, term, , start, end] of reasons) {
-        for (const [field, text, offset] of [
-          ["title", title, 0],
-          ["body", body, length + 1],
-        ]) {
-          const points = Array.from(text);
-          const a = Math.max(0, start - offset),
-            b = Math.min(points.length, end - offset);
-          if (a < b)
-            matches.push({
-              field,
-              kind,
-              term,
-              start: a,
-              end: b,
-              text: points.slice(a, b).join(""),
-            });
-        }
-      }
-      const term = matches[0]?.text || "";
-      results.push({ id, score, title, body, category: group, matches, term });
+      const term = reasons[0]?.[3] || "";
+      const tokens = JSON.parse(engine.analyze(term))[2];
+      const reading = tokens.map((t) => t[5]).join("");
+      const roman = tokens.map((t) => t[6]).join("");
+      results.push([id, score, reasons, reading, roman]);
     }
   } finally {
     matcher.free();
   }
-  if (category) facets[category] ??= 0;
-  results.sort((a, b) => b.score - a.score || a.id - b.id);
-  const offset = Number(cursor || 0),
-    next = offset + pageSize;
-  const hits = results.slice(offset, next);
-  for (const hit of hits) {
-    const tokens = JSON.parse(engine.analyze(hit.term))[2];
-    hit.reading = tokens.map((t) => t[5]).join("");
-    hit.roman = tokens.map((t) => t[6]).join("");
-  }
-  return {
-    version,
-    count: documents.length,
-    total: results.length,
-    facets,
-    hits,
-    suggestions: [...new Set(results.map((item) => item.term).filter(Boolean))].slice(0, 4),
-    ms: Number((performance.now() - start).toFixed(2)),
-    cursor: next < results.length ? String(next) : null,
-  };
+  return { results, ms: performance.now() - start };
 }
 
 self.onmessage = async ({ data }) => {

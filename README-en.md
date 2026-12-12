@@ -104,7 +104,9 @@ Roughsearch requires Python 3.11+. To build the `develop` branch from this check
 uv run --locked --no-dev python
 ```
 
-The [playground](demo/README.md) highlights token boundaries in a passage from Kenji Miyazawa’s *ポラーノの広場*. Paste your own text, switch between Sudachi modes A, B and C, or color words by part of speech. [Search the passage](docs/token-search.png) to see stronger matches in darker colors. The WebAssembly build runs the tokenizer and direct matcher in a browser worker. The local Python version uses the same tokenizer and a Tantivy index. Run it with `uv run --locked --no-dev python demo/server.py` and open [http://127.0.0.1:8765](http://127.0.0.1:8765).
+The [playground](demo/README.md) searches the text in the editor and 100 sample documents with one query. Select [青](docs/token-search.png) to see two matches in Kenji Miyazawa’s *ポラーノの広場* and five ranked documents below. Stronger matches appear darker. Paste your own text or open a result in the editor to compare Sudachi modes A, B and C or color words by part of speech.
+
+The WebAssembly build runs the tokenizer and direct matcher in a browser worker. The local Python version uses the same tokenizer and a Tantivy index. Run it with `uv run --locked --no-dev python demo/server.py` and open [http://127.0.0.1:8765](http://127.0.0.1:8765).
 
 The default dictionary is SudachiDict Core. Install the `small` or `full` extra and pass `dictionary="small"` or `dictionary="full"` to select another dictionary. A CSV file or compiled Sudachi user dictionary can be supplied with `user_dict=`. The storage format changed in 0.2.0a2. Rebuild older indexes from their source documents in a new directory.
 
