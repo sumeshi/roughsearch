@@ -101,6 +101,7 @@ STATIC = {
     "/style.css": ("style.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
     "/landscape.svg": ("landscape.svg", "image/svg+xml"),
+    "/roughsearch.svg": ("roughsearch.svg", "image/svg+xml"),
 }
 
 

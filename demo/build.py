@@ -127,6 +127,7 @@ def build_site() -> None:
         "style.css",
         "tokens.css",
         "landscape.svg",
+        "roughsearch.svg",
         "app.js",
         "tokens.js",
         "worker.js",
@@ -187,8 +188,12 @@ def standalone() -> None:
     def read(name: str) -> str:
         return (SITE / name).read_text(encoding="utf-8")
 
-    page = read("index.html")
-    art = "data:image/svg+xml;base64," + encode((SITE / "landscape.svg").read_bytes())
+    def svg_url(name: str) -> str:
+        return "data:image/svg+xml;base64," + encode((SITE / name).read_bytes())
+
+    logo = svg_url("roughsearch.svg")
+    page = read("index.html").replace('href="roughsearch.svg"', f'href="{logo}"')
+    art = svg_url("landscape.svg")
     for sheet in ["style.css", "tokens.css"]:
         css = read(sheet).replace("url(landscape.svg)", f"url({art})")
         page = page.replace(

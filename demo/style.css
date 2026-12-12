@@ -13,8 +13,7 @@ svg {width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;strok
 header {border-bottom:1px solid var(--line);background:#fffefa}
 .bar,nav,a,button,.time,.examples,.tools,.check,h2,.paging,.sample div,.sample span,.select,form,.term,.score,.label {display:flex;align-items:center}
 header .bar {height:70px}
-.brand {gap:9px;font:bold 24px/1 Arial,sans-serif;letter-spacing:-1px}
-.brand svg {color:var(--orange);width:33px;height:33px}
+.brand svg {width:min(45vw,214px);height:auto;overflow:hidden}
 #version {margin-left:14px;padding:3px 7px;color:var(--muted);background:#f5f4ee;border:1px solid #eeede8;border-radius:6px;font:12px var(--mono)}
 nav {margin-left:auto;gap:28px;font-weight:600}
 nav a,nav button {gap:7px}
@@ -127,11 +126,9 @@ dialog dl {margin:20px 0}
   .hero p {font-size:13px;margin-top:10px}
   h1 {font-size:28px;margin:4px 0}
   .hit>svg {display:block}
-  .brand {font-size:20px}
   #version {display:none}
   header .bar {height:58px}
   nav {gap:16px;font-size:13px}
-  .brand svg {width:28px}
   form {height:60px;gap:10px;padding:0 14px}
   #query {font-size:19px}
   .lens {width:21px}

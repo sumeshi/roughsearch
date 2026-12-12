@@ -23,6 +23,9 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
     page = context.new_page()
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.goto(url)
+    brand = page.get_by_role("link", name="roughsearch ホーム")
+    expect(brand).to_be_visible()
+    brand.locator("image").evaluate("image => image.decode()")
     modes = page.locator(".modes button")
     rows = page.locator("#rows")
     tokens = rows.locator(".token")
@@ -171,6 +174,8 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
         assert (
             abs(float(hit.locator(".score").inner_text()) - rs.score(q, text)) < 0.006
         )
+    brand.click()
+    expect(page.locator("#tokens")).to_be_visible()
     assert not any(
         "/analyze" in r or "/find?" in r or "/search?" in r for r in requests
     )
