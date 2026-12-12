@@ -90,6 +90,7 @@ impl Analyzer {
                         reading: t.reading_form(),
                         user_entry: t.dictionary_id() > 0,
                         keep: single
+                            || (pos[0] == "接尾辞" && pos[1] == "名詞的")
                             || (matches!(pos[0].as_str(), "名詞" | "動詞" | "形容詞")
                                 && !matches!(
                                     pos[1].as_str(),

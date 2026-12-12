@@ -12,10 +12,12 @@ use crate::analyzer::Part;
 use crate::highlight::Highlights;
 use crate::morphology::normalize;
 use crate::ranking::Clause;
-use crate::{NativeIndex, runtime_error};
+use crate::{Fields, Filters, NativeIndex, runtime_error};
+use std::ops::Bound::{Excluded, Included};
+use tantivy::query::InvertedIndexRangeQuery;
 
 #[derive(PartialEq, Eq)]
-enum Mode {
+pub enum Mode {
     Prefix,
     All,
     Any,
@@ -25,10 +27,10 @@ enum Mode {
 
 #[pyclass(name = "NativeQuery", frozen, module = "roughsearch._native")]
 pub struct Request {
-    text: String,
-    mode: Mode,
-    fuzzy: bool,
-    filters: Vec<String>,
+    pub text: String,
+    pub mode: Mode,
+    pub fuzzy: bool,
+    filters: Filters,
     synonyms: HashMap<String, Vec<String>>,
     source: Option<String>,
 }
@@ -40,7 +42,7 @@ impl Request {
         text: String,
         mode: &str,
         fuzzy: bool,
-        filters: Vec<String>,
+        filters: Filters,
         synonyms: HashMap<String, Vec<String>>,
         source: Option<String>,
     ) -> PyResult<Self> {
@@ -82,6 +84,24 @@ pub fn exact_filter(term: Term) -> Clause {
     Box::new(ConstScoreQuery::new(Box::new(q), 0.0))
 }
 
+impl Fields {
+    pub fn filters(&self, filters: &Filters) -> Vec<Clause> {
+        let mut clauses: Vec<_> = filters
+            .0
+            .iter()
+            .map(|value| exact_filter(Term::from_field_text(self.metadata, value)))
+            .collect();
+        for (lower, upper) in &filters.1 {
+            let query = InvertedIndexRangeQuery::new(
+                Included(Term::from_field_text(self.ranges, lower)),
+                Excluded(Term::from_field_text(self.ranges, upper)),
+            );
+            clauses.push(Box::new(ConstScoreQuery::new(Box::new(query), 0.0)));
+        }
+        clauses
+    }
+}
+
 struct Planner<'a> {
     index: &'a NativeIndex,
     searcher: &'a Searcher,
@@ -91,7 +111,8 @@ struct Planner<'a> {
 }
 
 impl Planner<'_> {
-    fn group(&mut self, key: &str, part: Part, excluded: bool) -> PyResult<Clause> {
+    fn group(&mut self, key: &str, mut part: Part, excluded: bool) -> PyResult<Clause> {
+        part.prepare(key, self.index.variants);
         let fuzzy = self.request.fuzzy && !excluded;
         let any = !excluded && self.request.mode == Mode::Any;
         let mut words = Vec::new();
@@ -141,6 +162,7 @@ impl Planner<'_> {
             if !excluded {
                 self.highlights.parts.push((
                     Part {
+                        alternatives: Vec::new(),
                         words,
                         gram: None,
                         editing: false,
@@ -177,6 +199,7 @@ impl Planner<'_> {
         for (weight, word) in ranked.into_iter().take(32) {
             let key = word.term.clone();
             let part = Part {
+                alternatives: Vec::new(),
                 words: vec![word],
                 gram: None,
                 editing: false,
@@ -189,11 +212,13 @@ impl Planner<'_> {
 
     fn compile(mut self) -> PyResult<Plan> {
         let req = self.request;
-        let mut constraints = Vec::new();
-        for filter in &req.filters {
-            let term = Term::from_field_text(self.index.fields.metadata, filter);
-            constraints.push((Occur::Must, exact_filter(term)));
-        }
+        let mut constraints: Vec<_> = self
+            .index
+            .fields
+            .filters(&req.filters)
+            .into_iter()
+            .map(|q| (Occur::Must, q))
+            .collect();
         let mut positives = Vec::new();
         let mut clauses = Vec::new();
         if let Some(id) = &req.source {
@@ -203,16 +228,18 @@ impl Planner<'_> {
                 return Err(PyKeyError::new_err("source document does not exist"));
             };
             let doc: TantivyDocument = self.searcher.doc(addr).map_err(runtime_error)?;
-            let (title, body) = self.index.fields.stored(&doc)?;
-            clauses = self.natural(&format!("{title} {title} {body}"))?;
+            let (title, body, tags) = self.index.fields.stored(&doc)?;
+            clauses = self.natural(&format!("{title} {title} {body} {tags}"))?;
             constraints.push((Occur::MustNot, id_query));
         } else {
             let mut pieces = req.text.split_whitespace().peekable();
             while let Some(piece) = pieces.next() {
                 let negative = piece.strip_prefix('-').filter(|s| !s.is_empty());
-                if negative.is_none() && matches!(req.mode, Mode::Natural | Mode::Phrase) {
+                if negative.is_none() {
                     positives.push(piece);
-                    continue;
+                    if matches!(req.mode, Mode::Natural | Mode::Phrase) {
+                        continue;
+                    }
                 }
                 let literal = negative.unwrap_or(piece);
                 let prefix = req.mode == Mode::Prefix
@@ -247,6 +274,12 @@ impl Planner<'_> {
         } else {
             Box::new(BooleanQuery::intersection(clauses))
         };
+        if req.source.is_none() && req.mode != Mode::Phrase && req.text.len() <= 512 {
+            let surfaces = self.index.analyzer.surfaces(&positives.join(" "))?;
+            if (2..=16).contains(&surfaces.len()) {
+                constraints.push((Occur::Should, self.index.fields.proximity(&surfaces)));
+            }
+        }
         let query = if constraints.is_empty() {
             primary
         } else {

@@ -83,7 +83,7 @@ def _load(dictionary: Dictionary, user_dict: PathArg | None) -> NativeAnalyzer:
             f"Install 'roughsearch[{dictionary}]' to use the {dictionary} dictionary"
         ) from error
     # Verify dictionary choice and user data on reopen, independently of the path.
-    tag = f"roughsearch:3:{dictionary}:{version(name)}"
+    tag = f"roughsearch:4:{dictionary}:{version(name)}"
     entries = []
     compiled = None
     if user_dict is not None:

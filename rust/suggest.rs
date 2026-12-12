@@ -2,11 +2,11 @@ use pyo3::PyResult;
 use std::collections::HashMap;
 use tantivy::query::{BooleanQuery, EnableScoring, Query};
 use tantivy::schema::IndexRecordOption;
-use tantivy::{DocSet, TERMINATED, Term};
+use tantivy::{DocSet, TERMINATED};
 use wana_kana::{ConvertJapanese, IsJapaneseStr};
 
 use crate::morphology::normalize;
-use crate::query::exact_filter;
+use crate::{Filters, variants};
 use crate::{NativeIndex, runtime_error};
 
 impl NativeIndex {
@@ -16,7 +16,7 @@ impl NativeIndex {
         &self,
         prefix: &str,
         limit: usize,
-        filters: &[String],
+        filters: &Filters,
     ) -> PyResult<Vec<String>> {
         let prefix = normalize(prefix.trim());
         if prefix.is_empty() || limit == 0 || prefix.contains('\0') {
@@ -26,20 +26,25 @@ impl NativeIndex {
         if prefix.as_str().is_hiragana() {
             prefixes.push(prefix.to_katakana());
         }
+        let primary = prefixes.len();
+        prefixes.extend(
+            variants::lookups(&prefix, self.variants)
+                .iter()
+                .map(|s| format!("\x01{s}")),
+        );
         let searcher = self.reader.searcher();
-        let filter = if filters.is_empty() {
+        let terms = self.fields.filters(filters);
+        let filter = if terms.is_empty() {
             None
         } else {
-            let terms = filters
-                .iter()
-                .map(|s| exact_filter(Term::from_field_text(self.fields.metadata, s)));
-            let q = BooleanQuery::intersection(terms.collect());
+            let q = BooleanQuery::intersection(terms);
             Some(
                 q.weight(EnableScoring::disabled_from_searcher(&searcher))
                     .map_err(runtime_error)?,
             )
         };
         let mut counts = HashMap::<String, u64>::new();
+        let mut direct = std::collections::HashSet::new();
         for segment in searcher.segment_readers() {
             let allowed = if let Some(weight) = &filter {
                 let mut allowed = vec![false; segment.max_doc() as usize];
@@ -56,7 +61,7 @@ impl NativeIndex {
                 .inverted_index(self.fields.suggestions)
                 .map_err(runtime_error)?;
             let mut local = HashMap::new();
-            for key in &prefixes {
+            for (i, key) in prefixes.iter().enumerate() {
                 let mut upper = key.as_bytes().to_owned();
                 upper.push(0xff);
                 let mut terms = inverted.terms().range().ge(key).lt(upper).into_stream()?;
@@ -83,6 +88,9 @@ impl NativeIndex {
                         live
                     };
                     if n > 0 {
+                        if i < primary {
+                            direct.insert(display.to_owned());
+                        }
                         // Avoid counting the same spelling twice via its reading.
                         let best = local.entry(display.to_owned()).or_insert(0);
                         *best = n.max(*best);
@@ -93,7 +101,10 @@ impl NativeIndex {
                 *counts.entry(word).or_default() += u64::from(n);
             }
         }
-        let mut candidates: Vec<_> = counts.into_iter().collect();
+        let mut candidates: Vec<_> = counts
+            .into_iter()
+            .filter(|(word, _)| direct.is_empty() || direct.contains(word))
+            .collect();
         candidates.sort_unstable_by(|(a, na), (b, nb)| nb.cmp(na).then_with(|| a.cmp(b)));
         Ok(candidates.into_iter().take(limit).map(|(s, _)| s).collect())
     }

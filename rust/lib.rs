@@ -1,10 +1,14 @@
 mod analyzer;
 mod highlight;
+mod maintenance;
+mod matcher;
 mod morphology;
+mod page;
 mod query;
 mod ranking;
 mod storage;
 mod suggest;
+mod variants;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -32,6 +36,14 @@ struct Fields {
     id: Field,
     title: Field,
     body: Field,
+    weights: (f32, f32, f32),
+    tags: Field,
+    tags_terms: Field,
+    tags_sequence: Field,
+    title_surface: Field,
+    body_surface: Field,
+    tags_surface: Field,
+    ranges: Field,
     title_terms: Field,
     body_terms: Field,
     title_sequence: Field,
@@ -41,7 +53,7 @@ struct Fields {
 }
 
 impl Fields {
-    fn schema() -> (Self, Schema) {
+    fn schema(weights: (f32, f32, f32)) -> (Self, Schema) {
         let mut schema = Schema::builder();
         let terms = TextOptions::default().set_indexing_options(
             TextFieldIndexing::default()
@@ -57,23 +69,31 @@ impl Fields {
             id: schema.add_text_field("id", STRING | FAST),
             title: schema.add_text_field("title", STORED),
             body: schema.add_text_field("body", STORED),
+            weights,
+            tags: schema.add_text_field("tags", STORED),
+            tags_terms: schema.add_text_field("tags_terms", terms.clone()),
+            tags_sequence: schema.add_text_field("tags_sequence", positions.clone()),
+            title_surface: schema.add_text_field("title_surface", positions.clone()),
+            body_surface: schema.add_text_field("body_surface", positions.clone()),
+            tags_surface: schema.add_text_field("tags_surface", positions.clone()),
+            ranges: schema.add_text_field("ranges", STRING),
             title_terms: schema.add_text_field("title_terms", terms.clone()),
             body_terms: schema.add_text_field("body_terms", terms),
             title_sequence: schema.add_text_field("title_sequence", positions.clone()),
             body_sequence: schema.add_text_field("body_sequence", positions),
-            metadata: schema.add_text_field("metadata", STRING | STORED),
+            metadata: schema.add_text_field("metadata", STRING | STORED | FAST),
             suggestions: schema.add_text_field("suggestions", STRING),
         };
         (fields, schema.build())
     }
 
-    fn stored<'a>(&self, doc: &'a TantivyDocument) -> PyResult<(&'a str, &'a str)> {
+    fn stored<'a>(&self, doc: &'a TantivyDocument) -> PyResult<(&'a str, &'a str, &'a str)> {
         let text = |field| {
             doc.get_first(field)
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| runtime_error("missing stored document text"))
         };
-        Ok((text(self.title)?, text(self.body)?))
+        Ok((text(self.title)?, text(self.body)?, text(self.tags)?))
     }
 
     fn id_term(&self, id: &str) -> PyResult<Term> {
@@ -84,50 +104,79 @@ impl Fields {
     }
 }
 
-type Row = (String, String, String, Vec<String>);
-type Hit = (String, f32, String, String, Vec<String>);
-type Reason = (&'static str, &'static str, String, String);
+type Row = (String, String, String, String, Vec<String>, Vec<String>);
+type Hit = (
+    String,
+    f32,
+    String,
+    String,
+    String,
+    Vec<String>,
+    Vec<Reason>,
+);
+type Reason = (&'static str, &'static str, String, String, usize, usize);
+type Filters = (Vec<String>, Vec<(String, String)>);
 
 #[pyclass(frozen, module = "roughsearch._native")]
 struct NativeIndex {
     fields: Fields,
+    variants: bool,
     analyzer: Analyzer,
     reader: IndexReader,
     writer: Option<Mutex<IndexWriter>>,
 }
 
 impl NativeIndex {
-    fn write(&self, apply: impl FnOnce(&IndexWriter) -> PyResult<()>) -> PyResult<()> {
+    fn write(&self, apply: impl FnOnce(&IndexWriter) -> PyResult<bool>) -> PyResult<()> {
         let mut writer = self
             .writer
             .as_ref()
             .ok_or_else(|| PyValueError::new_err("index is read-only"))?
             .lock()
             .map_err(runtime_error)?;
-        if let Err(error) = apply(&writer).and_then(|_| {
+        let result = apply(&writer).and_then(|changed| {
+            if !changed {
+                return Ok(false);
+            }
             let mut commit = writer.prepare_commit().map_err(runtime_error)?;
             commit.set_payload(&self.analyzer.format);
-            commit.commit().map_err(runtime_error)
-        }) {
+            commit.commit().map_err(runtime_error)?;
+            Ok(true)
+        });
+        if let Err(error) = result {
             writer.rollback().map_err(runtime_error)?;
             return Err(error);
         }
-        self.reader.reload().map_err(runtime_error)
+        if result? {
+            self.reader.reload().map_err(runtime_error)?;
+        }
+        Ok(())
     }
 
-    fn upsert(&self, writer: &IndexWriter, (id, title, body, metadata): Row) -> PyResult<()> {
+    fn upsert(
+        &self,
+        writer: &IndexWriter,
+        (id, title, body, tags, metadata, ranges): Row,
+    ) -> PyResult<()> {
         let f = &self.fields;
         let id_term = f.id_term(&id)?;
-        let mut doc = doc!(f.id => id, f.title => title, f.body => body);
+        let mut doc = doc!(f.id => id, f.title => title, f.body => body, f.tags => tags);
+        for range in ranges {
+            if range.len() >= tantivy::tokenizer::MAX_TOKEN_LEN {
+                return Err(PyValueError::new_err("metadata entry is too long"));
+            }
+            doc.add_text(f.ranges, range);
+        }
         for value in metadata {
             if value.len() >= tantivy::tokenizer::MAX_TOKEN_LEN {
                 return Err(PyValueError::new_err("metadata entry is too long"));
             }
             doc.add_text(f.metadata, value);
         }
-        for (text, terms, sequence) in [
-            (&title, f.title_terms, f.title_sequence),
-            (&body, f.body_terms, f.body_sequence),
+        for (text, terms, sequence, surface) in [
+            (&title, f.title_terms, f.title_sequence, f.title_surface),
+            (&body, f.body_terms, f.body_sequence, f.body_surface),
+            (&tags, f.tags_terms, f.tags_sequence, f.tags_surface),
         ] {
             let indexed = self.analyzer.index_text(text, |key, display| {
                 if key.len() + display.len() + 1 < tantivy::tokenizer::MAX_TOKEN_LEN
@@ -138,6 +187,7 @@ impl NativeIndex {
             })?;
             doc.add_text(terms, indexed.terms);
             doc.add_text(sequence, indexed.sequence);
+            doc.add_text(surface, indexed.surface.join(" "));
         }
         writer.delete_term(id_term);
         writer.add_document(doc).map_err(runtime_error)?;
@@ -152,13 +202,23 @@ impl NativeIndex {
         highlights: &Highlights,
     ) -> PyResult<Hit> {
         let doc: TantivyDocument = searcher.doc(address).map_err(runtime_error)?;
-        let (title, body) = self.fields.stored(&doc)?;
-        let snippet = match highlights.snippet(&self.analyzer, body, title)? {
-            Some(body) => body,
-            None => highlights
-                .snippet(&self.analyzer, title, body)?
-                .unwrap_or_default(),
-        };
+        let (title, body, tags) = self.fields.stored(&doc)?;
+        let mut snippet = None;
+        let mut reasons = Vec::new();
+        for (name, text, other) in [
+            ("body", body, [title, tags]),
+            ("title", title, [body, tags]),
+            ("tags", tags, [title, body]),
+        ] {
+            if text.is_empty() {
+                continue;
+            }
+            let found = highlights.evaluate(&self.analyzer, text, &other, false)?;
+            if snippet.is_none() {
+                snippet = highlight::snippet(text, &found.matches);
+            }
+            reasons.extend(highlight::reasons(name, text, found.matches));
+        }
         let metadata = doc
             .get_all(self.fields.metadata)
             .filter_map(|v| v.as_str().map(String::from))
@@ -167,8 +227,10 @@ impl NativeIndex {
             document_id(searcher, address)?,
             score,
             title.to_owned(),
-            snippet,
+            tags.to_owned(),
+            snippet.unwrap_or_default(),
             metadata,
+            reasons,
         ))
     }
 
@@ -223,10 +285,12 @@ impl NativeIndex {
         analyzer: &Analyzer,
         path: Option<PathBuf>,
         read_only: bool,
+        variants: bool,
+        weights: (f32, f32, f32),
     ) -> PyResult<Self> {
         let analyzer = analyzer.clone();
         py.detach(move || {
-            let (fields, schema) = Fields::schema();
+            let (fields, schema) = Fields::schema(weights);
             let (index, writer) = storage::open(path, schema, read_only, &analyzer.format)?;
             let writer = writer.map(Mutex::new);
             let reader = index
@@ -236,6 +300,7 @@ impl NativeIndex {
                 .map_err(runtime_error)?;
             Ok(Self {
                 fields,
+                variants,
                 analyzer,
                 reader,
                 writer,
@@ -253,6 +318,32 @@ impl NativeIndex {
         })
     }
 
+    fn stats(&self, py: Python<'_>) -> PyResult<maintenance::Stats> {
+        py.detach(|| self.statistics())
+    }
+
+    fn sync(
+        &self,
+        py: Python<'_>,
+        rows: Vec<Row>,
+        deleted_ids: Vec<String>,
+        prune: bool,
+    ) -> PyResult<maintenance::Changes> {
+        py.detach(|| self.synchronize(rows, deleted_ids, prune))
+    }
+
+    fn search_page(
+        &self,
+        py: Python<'_>,
+        request: &Request,
+        limit: usize,
+        facets: Vec<String>,
+        group_by: Option<&str>,
+        cursor: Option<page::Cursor>,
+    ) -> PyResult<page::Page> {
+        py.detach(|| self.page(request, limit, &facets, group_by, cursor))
+    }
+
     fn upsert_many(&self, py: Python<'_>, rows: Vec<Row>) -> PyResult<()> {
         if rows.is_empty() {
             return Ok(());
@@ -262,7 +353,7 @@ impl NativeIndex {
                 for row in rows {
                     self.upsert(writer, row)?;
                 }
-                Ok(())
+                Ok(true)
             })
         })
     }
@@ -271,7 +362,7 @@ impl NativeIndex {
         py.detach(|| {
             self.write(|writer| {
                 writer.delete_term(self.fields.id_term(&id)?);
-                Ok(())
+                Ok(true)
             })
         })
     }
@@ -335,14 +426,7 @@ impl NativeIndex {
             let Some(&(score, addr)) = matches.first() else {
                 return Ok(None);
             };
-            let doc: TantivyDocument = searcher.doc(addr).map_err(runtime_error)?;
-            let (title, body) = self.fields.stored(&doc)?;
-            let mut reasons = Vec::new();
-            for (field, text, other) in [("title", title, body), ("body", body, title)] {
-                for m in plan.highlights.matches(&self.analyzer, text, other)? {
-                    reasons.push((field, m.kind, m.term, text[m.span].to_owned()));
-                }
-            }
+            let reasons = self.hit(&searcher, score, addr, &plan.highlights)?.6;
             Ok(Some((score, reasons)))
         })
     }
@@ -352,7 +436,7 @@ impl NativeIndex {
         py: Python<'_>,
         prefix: &str,
         limit: usize,
-        filters: Vec<String>,
+        filters: Filters,
     ) -> PyResult<Vec<String>> {
         py.detach(|| self.completions(prefix, limit, &filters))
     }
@@ -362,5 +446,6 @@ impl NativeIndex {
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Analyzer>()?;
     m.add_class::<Request>()?;
+    m.add_class::<matcher::NativeMatcher>()?;
     m.add_class::<NativeIndex>()
 }

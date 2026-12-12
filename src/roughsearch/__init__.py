@@ -5,14 +5,32 @@ from roughsearch.analysis import (
     Analyzer,
     Token,
     analyze,
-    tokenize,
-    nouns,
     keywords,
+    nouns,
     reading,
     romaji,
+    tokenize,
 )
-from roughsearch.index import Hit, Index, Explanation, Match
+from roughsearch.index import (
+    Explanation,
+    Hit,
+    Index,
+    IndexStats,
+    Match,
+    Page,
+    SyncResult,
+)
+from roughsearch.matcher import Matcher, compile, highlight, match, score
 from roughsearch.search import search
+from roughsearch.text import (
+    furigana,
+    hiragana,
+    katakana,
+    lemmas,
+    normalize,
+    sentences,
+    similarity,
+)
 
 if TYPE_CHECKING:
     from roughsearch.client import HttpClient as HttpClient
@@ -55,6 +73,21 @@ __all__ = [
     "Match",
     "Hit",
     "Index",
+    "Page",
+    "IndexStats",
+    "SyncResult",
     "search",
+    "normalize",
+    "hiragana",
+    "katakana",
+    "lemmas",
+    "sentences",
+    "furigana",
+    "similarity",
+    "Matcher",
+    "compile",
+    "match",
+    "score",
+    "highlight",
     "__version__",
 ]

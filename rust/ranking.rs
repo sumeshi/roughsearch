@@ -21,7 +21,6 @@ const PREFIX: f32 = 8.0;
 const READING: f32 = 4.0;
 const READING_PREFIX: f32 = 2.0;
 const PARTIAL: f32 = 1.0;
-const TITLE: f32 = 1.2;
 const SECONDARY: f32 = 0.15;
 
 fn exact(term: Term, score: f32, bm25_scale: f32) -> Clause {
@@ -42,8 +41,12 @@ fn prefix(mut term: Term, score: f32) -> Clause {
 }
 
 impl Fields {
-    pub fn term_fields(&self) -> [(Field, f32); 2] {
-        [(self.title_terms, TITLE), (self.body_terms, 1.0)]
+    pub fn term_fields(&self) -> [(Field, f32); 3] {
+        [
+            (self.title_terms, self.weights.0),
+            (self.body_terms, self.weights.1),
+            (self.tags_terms, self.weights.2),
+        ]
     }
 
     pub fn word_query(&self, word: &Word, expand: bool, bm25_scale: f32, fuzzy: bool) -> Clause {
@@ -94,25 +97,72 @@ impl Fields {
         } else {
             BooleanQuery::intersection(words)
         };
-        let Some(gram) = &part.gram else {
-            return Box::new(main);
-        };
-
-        // A literal substring also occurs in most exact matches. It is a
-        // fallback for the entire part, never a second reward for the same text.
-        let grams = self.term_fields().into_iter().map(|(field, weight)| {
-            let term = Term::from_field_text(field, &format!("g:{gram}"));
-            exact(term, PARTIAL * weight, bm25_scale)
-        });
-        let partial = DisjunctionMaxQuery::with_tie_breaker(grams.collect(), SECONDARY);
-        Box::new(DisjunctionMaxQuery::new(vec![
-            Box::new(main),
-            Box::new(partial),
-        ]))
+        let mut alternatives: Vec<Clause> = vec![Box::new(main)];
+        for key in &part.alternatives {
+            let tier = if key.starts_with("j:") { READING } else { 1.6 };
+            for (field, weight) in self.term_fields() {
+                let term = Term::from_field_text(field, key);
+                alternatives.push(exact(term.clone(), tier * weight, bm25_scale));
+                if part.editing {
+                    alternatives.push(prefix(term, tier * 0.5 * weight));
+                }
+            }
+        }
+        if let Some(gram) = &part.gram {
+            // A literal substring also occurs in most exact matches. It is a
+            // fallback for the entire part, never a second reward for the same text.
+            let grams = self.term_fields().into_iter().map(|(field, weight)| {
+                let term = Term::from_field_text(field, &format!("g:{gram}"));
+                exact(term, PARTIAL * weight, bm25_scale)
+            });
+            let partial = DisjunctionMaxQuery::with_tie_breaker(grams.collect(), SECONDARY);
+            alternatives.push(Box::new(partial));
+        }
+        if alternatives.len() == 1 {
+            alternatives.pop().unwrap()
+        } else {
+            Box::new(DisjunctionMaxQuery::new(alternatives))
+        }
     }
 
-    fn sequence_fields(&self) -> [(Field, f32); 2] {
-        [(self.title_sequence, TITLE), (self.body_sequence, 1.0)]
+    fn sequence_fields(&self) -> [(Field, f32); 3] {
+        [
+            (self.title_sequence, self.weights.0),
+            (self.body_sequence, self.weights.1),
+            (self.tags_sequence, self.weights.2),
+        ]
+    }
+
+    // Surface forms preserve auxiliaries and inflections omitted from the
+    // keyword query. Only boost existing matches, never change eligibility.
+    pub fn proximity(&self, surfaces: &[String]) -> Clause {
+        let mut clauses = Vec::new();
+        for key in crate::analyzer::cues(surfaces) {
+            for (field, weight) in self.term_fields() {
+                let query =
+                    TermQuery::new(Term::from_field_text(field, &key), IndexRecordOption::Basic);
+                clauses
+                    .push(Box::new(ConstScoreQuery::new(Box::new(query), 4.0 * weight)) as Clause);
+            }
+        }
+        for (field, weight) in [
+            (self.title_surface, self.weights.0),
+            (self.body_surface, self.weights.1),
+            (self.tags_surface, self.weights.2),
+        ] {
+            let terms: Vec<_> = surfaces
+                .iter()
+                .map(|s| Term::from_field_text(field, s))
+                .collect();
+            for (slop, bonus) in [(0, 8.0), (1, 3.0), (5, 1.0)] {
+                let mut phrase = PhraseQuery::new(terms.clone());
+                phrase.set_slop(slop);
+                clauses.push(
+                    Box::new(ConstScoreQuery::new(Box::new(phrase), bonus * weight)) as Clause,
+                );
+            }
+        }
+        Box::new(DisjunctionMaxQuery::new(clauses))
     }
 
     pub fn phrase(&self, terms: &[String]) -> Clause {

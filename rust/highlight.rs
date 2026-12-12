@@ -1,8 +1,52 @@
 use pyo3::PyResult;
 use std::ops::Range;
 
+use crate::Reason;
 use crate::analyzer::{Part, grams};
 use crate::morphology::Analyzer;
+
+pub struct Evaluation {
+    pub matches: Vec<Match>,
+    pub score: f32,
+}
+
+fn tier(kind: &str) -> f32 {
+    match kind {
+        "exact" | "phrase" => 16.0,
+        "prefix" => 8.0,
+        "reading" => 4.0,
+        "reading_prefix" => 2.0,
+        "variant" => 1.6,
+        "partial" => 1.0,
+        "variant_prefix" => 0.8,
+        _ => 0.5,
+    }
+}
+
+fn best(matches: &[Match]) -> f32 {
+    matches.iter().map(|m| tier(m.kind)).fold(0.0, f32::max)
+}
+
+pub fn reasons(field: &'static str, text: &str, matches: Vec<Match>) -> Vec<Reason> {
+    let mut cursor = 0;
+    let mut offset = 0;
+    matches
+        .into_iter()
+        .map(|m| {
+            offset += text[cursor..m.span.start].chars().count();
+            cursor = m.span.start;
+            let matched = &text[m.span];
+            (
+                field,
+                m.kind,
+                m.term,
+                matched.to_owned(),
+                offset,
+                offset + matched.chars().count(),
+            )
+        })
+        .collect()
+}
 
 #[derive(Default)]
 pub struct Highlights {
@@ -38,7 +82,14 @@ fn one_edit(a: &str, b: &str) -> bool {
 }
 
 impl Highlights {
-    pub fn matches(&self, analyzer: &Analyzer, text: &str, other: &str) -> PyResult<Vec<Match>> {
+    pub fn evaluate(
+        &self,
+        analyzer: &Analyzer,
+        text: &str,
+        other: &[&str],
+        require_all: bool,
+    ) -> PyResult<Evaluation> {
+        let mut score = 0.0;
         let mut matches = Vec::new();
         let seq = if self.fuzzy || !self.phrase.is_empty() {
             analyzer.sequence(text)?
@@ -55,13 +106,18 @@ impl Highlights {
                     });
                 }
             }
-            return Ok(matches);
+            return Ok(Evaluation {
+                score: best(&matches),
+                matches,
+            });
         }
         let words = analyzer.indexed_words(text, None)?;
         let mut other_words = None;
+        let mut fallback = None;
         for (part, synonym) in &self.parts {
             let start = matches.len();
             let mut complete = true;
+            let mut part_score = 0.0;
             for (i, input) in part.words.iter().enumerate() {
                 let before = matches.len();
                 for word in &words {
@@ -88,7 +144,7 @@ impl Highlights {
                     // An alias like "personal computer" must match in its entirety,
                     // even when title and body supply different words.
                     if other_words.is_none() {
-                        other_words = Some(analyzer.indexed_words(other, None)?);
+                        other_words = Some(analyzer.indexed_words(&other.join(" "), None)?);
                     }
                     if other_words
                         .iter()
@@ -101,6 +157,46 @@ impl Highlights {
                     break;
                 }
                 complete &= matches.len() > before;
+                part_score += best(&matches[before..]);
+            }
+            if !complete && !part.alternatives.is_empty() {
+                let keys = fallback.get_or_insert_with(|| {
+                    let mut v = Vec::new();
+                    crate::variants::alternatives(&words, |key, span| v.push((key, span)));
+                    v
+                });
+                let mut last = None;
+                for (key, span) in keys.iter() {
+                    if last == Some(span.start) {
+                        continue;
+                    }
+                    for input in &part.alternatives {
+                        let exact = key == input;
+                        if !exact && !(part.editing && key.starts_with(input)) {
+                            continue;
+                        }
+                        if last.is_none() {
+                            matches.truncate(start);
+                        }
+                        let kind = match (key.starts_with("j:"), exact) {
+                            (true, true) => "reading",
+                            (true, false) => "reading_prefix",
+                            (false, true) => "variant",
+                            (false, false) => "variant_prefix",
+                        };
+                        matches.push(Match {
+                            span: span.clone(),
+                            term: input[2..].into(),
+                            kind,
+                        });
+                        last = Some(span.start);
+                        break;
+                    }
+                }
+                if last.is_some() {
+                    complete = true;
+                    part_score = best(&matches[start..]);
+                }
             }
             // A gram may span a word boundary (証ト in 認証トークン).
             if !complete && let Some(gram) = &part.gram {
@@ -118,49 +214,54 @@ impl Highlights {
                         });
                     }
                 });
+                if !first {
+                    complete = true;
+                    part_score = 1.0;
+                }
             }
+            if require_all && !complete {
+                return Ok(Evaluation {
+                    score: 0.0,
+                    matches: Vec::new(),
+                });
+            }
+            score += part_score;
         }
         matches.sort_unstable_by_key(|m| m.span.start);
-        Ok(matches)
+        Ok(Evaluation { score, matches })
     }
+}
 
-    pub fn snippet(
-        &self,
-        analyzer: &Analyzer,
-        text: &str,
-        other: &str,
-    ) -> PyResult<Option<String>> {
-        let mut spans = self
-            .matches(analyzer, text, other)?
-            .into_iter()
-            .map(|m| m.span)
-            .peekable();
-        let Some(first) = spans.peek() else {
-            return Ok(None);
-        };
-        let start = text[..first.start]
-            .char_indices()
-            .rev()
-            .nth(39)
-            .map_or(0, |(i, _)| i);
-        let end = text[start..]
-            .char_indices()
-            .nth(180)
-            .map_or(text.len(), |(i, _)| start + i)
-            .max(first.end);
-        let mut html = String::new();
-        let mut cursor = start;
-        while let Some(mut span) = spans.next_if(|span| span.end <= end) {
-            while let Some(next) = spans.next_if(|next| next.start <= span.end && next.end <= end) {
-                span.end = span.end.max(next.end);
-            }
-            html.push_str(&htmlescape::encode_minimal(&text[cursor..span.start]));
-            html.push_str("<mark>");
-            html.push_str(&htmlescape::encode_minimal(&text[span.start..span.end]));
-            html.push_str("</mark>");
-            cursor = span.end;
+pub fn snippet(text: &str, matches: &[Match]) -> Option<String> {
+    let first = &matches.first()?.span;
+    let start = text[..first.start]
+        .char_indices()
+        .rev()
+        .nth(39)
+        .map_or(0, |(i, _)| i);
+    let end = text[start..]
+        .char_indices()
+        .nth(180)
+        .map_or(text.len(), |(i, _)| start + i)
+        .max(first.end);
+    Some(markup(text, matches, start..end))
+}
+
+pub fn markup(text: &str, matches: &[Match], range: Range<usize>) -> String {
+    let mut spans = matches.iter().map(|m| m.span.clone()).peekable();
+    let Range { start, end } = range;
+    let mut html = String::new();
+    let mut cursor = start;
+    while let Some(mut span) = spans.next_if(|span| span.end <= end) {
+        while let Some(next) = spans.next_if(|next| next.start <= span.end && next.end <= end) {
+            span.end = span.end.max(next.end);
         }
-        html.push_str(&htmlescape::encode_minimal(&text[cursor..end]));
-        Ok(Some(html))
+        html.push_str(&htmlescape::encode_minimal(&text[cursor..span.start]));
+        html.push_str("<mark>");
+        html.push_str(&htmlescape::encode_minimal(&text[span.start..span.end]));
+        html.push_str("</mark>");
+        cursor = span.end;
     }
+    html.push_str(&htmlescape::encode_minimal(&text[cursor..end]));
+    html
 }

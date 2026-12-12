@@ -18,6 +18,7 @@ def search(
     offset: int = 0,
     mode: SearchMode = "prefix",
     fuzzy: bool = False,
+    variants: bool = True,
     dictionary: Dictionary = "core",
     user_dict: PathArg | None = None,
 ) -> list[_T]:
@@ -51,7 +52,7 @@ def search(
             else:
                 raise TypeError("documents must contain strings or mappings")
 
-    with Index(dictionary=dictionary, user_dict=user_dict) as index:
+    with Index(dictionary=dictionary, user_dict=user_dict, variants=variants) as index:
         index.upsert_many(rows())
         ids = index.search_ids(query, limit, offset=offset, mode=mode, fuzzy=fuzzy)
         return [items[int(i)] for i in ids]
