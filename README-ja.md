@@ -6,6 +6,8 @@
 
 Roughsearch は日本語と英語が混在する文書を検索する Python ライブラリです。Rust 拡張で Tantivy と Sudachi.rs を使い、Python プロセス内で解析と検索を行います。
 
+[ブラウザで試す](demo/README.md) · [解析画面](docs/tokens.png) · [検索画面](docs/playground.png)
+
 ## 文字列を照合する
 
 ```python
@@ -101,7 +103,9 @@ Python 3.11 以上が必要です。`develop` のソースからビルドする�
 uv run --locked --no-dev python
 ```
 
-[検索デモ](demo/server.py)（[画面例](docs/playground.png)）は `uv run --locked --no-dev python demo/server.py` で起動します。[http://127.0.0.1:8765](http://127.0.0.1:8765) で「認証」「にんしょう」「ninshou」を入力し、同じ文書のスコアと一致箇所を比較できます。
+[デモ](demo/README.md)では形態素解析と文書検索を試せます。解析結果は A・B・C の 3 段で表示し、品詞別・モード別に色分けできます。WebAssembly 版は辞書と直接照合の処理をブラウザ内で実行します。
+
+Python 版は `uv run --locked --no-dev python demo/server.py` で起動し、[http://127.0.0.1:8765](http://127.0.0.1:8765) で開きます。
 
 0.2.0a2 で保存形式を変更しました。旧版のインデックスを使う場合は、元の文書を新しいディレクトリに再登録してください。
 

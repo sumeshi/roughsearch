@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from dataclasses import asdict
+from dataclasses import asdict, astuple
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from time import perf_counter
@@ -12,8 +12,16 @@ from typing import cast
 from urllib.parse import parse_qsl, urlsplit
 
 import roughsearch as rs
+from roughsearch.analysis import SplitMode
 from roughsearch.index import SearchMode
 
+MODES: tuple[SplitMode, ...] = ("A", "B", "C")
+EXAMPLES = [
+    ("複合語", "東京都で検索エンジンを作った。"),
+    ("地名", "関西国際空港で飛行機に乗った。"),
+    ("日英混在", "Python から OAuth2 の認証トークンを更新する。"),
+    ("活用形", "昨日は雨だったので、家で本を読んでいました。"),
+]
 DOCUMENTS = [
     (
         "ガイド",
@@ -83,10 +91,28 @@ DOCUMENTS = [
 ROOT = Path(__file__).parent
 STATIC = {
     "/": ("index.html", "text/html"),
+    "/tokens.css": ("tokens.css", "text/css"),
+    "/tokens.js": ("tokens.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
     "/landscape.svg": ("landscape.svg", "image/svg+xml"),
 }
+
+
+def analyze(text: str) -> list:
+    if len(text) > 500:
+        raise ValueError("解析は500文字までです。")
+    return [[astuple(token) for token in rs.analyze(text, mode=mode)] for mode in MODES]
+
+
+def runtime() -> dict:
+    return {
+        "version": rs.__version__,
+        "examples": [
+            {"label": label, "text": text, "tokens": analyze(text)}
+            for label, text in EXAMPLES
+        ],
+    }
 
 
 def build_index() -> rs.Index:
@@ -170,11 +196,17 @@ class Handler(BaseHTTPRequestHandler):
         if url.path in STATIC:
             filename, mime = STATIC[url.path]
             data = (ROOT / filename).read_bytes()
-        elif url.path == "/search":
+        elif url.path == "/runtime.json":
+            mime = "application/json"
+            data = json.dumps(runtime(), ensure_ascii=False).encode()
+        elif url.path in ("/search", "/analyze"):
             mime = "application/json"
             try:
-                response = run_query(
-                    self.server.index, dict(parse_qsl(url.query, max_num_fields=8))
+                params = dict(parse_qsl(url.query, max_num_fields=8))
+                response = (
+                    run_query(self.server.index, params)
+                    if url.path == "/search"
+                    else {"tokens": analyze(params.get("text", ""))}
                 )
             except ValueError as exc:
                 response = {"error": str(exc)}

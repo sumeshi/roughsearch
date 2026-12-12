@@ -123,6 +123,14 @@ function render(result) {
 }
 function sample() {
   const code = $("#python");
+  if (runtime.dictionary) {
+    const text = selected ? selected.title + "\n" + selected.body : "";
+    code.replaceChildren(node("b","import"), " roughsearch ", node("b","as"), " rs\n\n",
+      "query = rs.compile(\n    ",node("i",JSON.stringify(input.value)),
+      ",\n    mode=",node("i",JSON.stringify(mode.value)),fuzzy.checked?",\n    fuzzy=True,":",",
+      "\n)\ntext = ",node("i",JSON.stringify(text)), "\nquery.score(text)");
+    return;
+  }
   code.replaceChildren(node("b","import")," roughsearch ",node("b","as")," rs\n\nindex = rs.Index()\n");
   const hit = selected;
   if (hit) {
@@ -150,10 +158,8 @@ function schedule(delay=100, paging=false) {
     const params=new URLSearchParams({q:input.value,mode:mode.value,category:category.value,fuzzy:fuzzy.checked?"1":"0"});
     if (historyKeys.at(-1)) params.set("cursor",historyKeys.at(-1));
     try {
-      const response=await fetch("/search?"+params,{signal:controller.signal});
-      const result=await response.json();
+      const result = await requestData("search",params,controller.signal);
       if (key!==moment) return;
-      if (!response.ok) throw new Error(result.error);
       render(result);
       sample();
     } catch(error) {
@@ -170,19 +176,18 @@ $("#prev").onclick = () => {historyKeys.pop();schedule(0,true)};
 $("#clear").onclick = () => {input.value="";category.value="";schedule(0);input.focus()};
 $("#help").onclick = () => $("dialog").showModal();
 $("dialog button").onclick = () => $("dialog").close();
-$("#copy").onclick = async () => {
+$("#copy-python").onclick = async () => {
   try {
     await navigator.clipboard.writeText($("#python").textContent);
-    $("#copy").textContent="コピーしました";
+    $("#copy-python").textContent="コピーしました";
   } catch {
     window.getSelection().selectAllChildren($("#python"));
-    $("#copy").textContent="選択しました";
+    $("#copy-python").textContent="選択しました";
   }
   clearTimeout(copyTimeout);
-  copyTimeout=setTimeout(()=>$("#copy").replaceChildren(icon("copy")),1600);
+  copyTimeout=setTimeout(()=>$("#copy-python").replaceChildren(icon("copy")),1600);
 };
 $("form").onsubmit = e => {e.preventDefault();schedule(0)};
 input.oninput = () => schedule();
 [mode,category,fuzzy].forEach(el=>el.onchange=()=>schedule(0));
 mobile.addEventListener("change",()=>choose(selected));
-schedule(0);

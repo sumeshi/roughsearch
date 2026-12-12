@@ -1,0 +1,67 @@
+--- a/sudachi/src/plugin/loader.rs
++++ b/sudachi/src/plugin/loader.rs
+@@ -16,2 +16,3 @@
+
++#[cfg(not(target_arch = "wasm32"))]
+ use libloading::{Library, Symbol};
+@@ -22,2 +23,3 @@
+ use crate::error::{SudachiError, SudachiResult};
++#[cfg(not(target_arch = "wasm32"))]
+ use crate::plugin::PluginError;
+@@ -27,2 +29,3 @@
+ pub struct PluginContainer<T: PluginCategory + ?Sized> {
++    #[cfg(not(target_arch = "wasm32"))]
+     libraries: Vec<Library>,
+@@ -43,2 +46,3 @@
+         self.plugins.clear();
++        #[cfg(not(target_arch = "wasm32"))]
+         self.libraries.clear();
+@@ -50,2 +54,3 @@
+     grammar: &'a mut Grammar<'b>,
++    #[cfg(not(target_arch = "wasm32"))]
+     libraries: Vec<Library>,
+@@ -83,2 +88,3 @@
+
++#[cfg(not(target_arch = "wasm32"))]
+ fn system_specific_name(s: &str) -> Option<String> {
+@@ -105,2 +111,3 @@
+             grammar,
++            #[cfg(not(target_arch = "wasm32"))]
+             libraries: Vec::new(),
+@@ -121,2 +128,3 @@
+         PluginContainer {
++            #[cfg(not(target_arch = "wasm32"))]
+             libraries: self.libraries,
+@@ -139,4 +147,11 @@
+             } else {
+-                let candidates = self.resolve_dso_names(name);
+-                self.load_plugin_from_dso(&candidates)?
++                #[cfg(target_arch = "wasm32")]
++                return Err(SudachiError::ConfigError(ConfigError::InvalidFormat(
++                    format!("External plugins are unavailable in WebAssembly: {}", name)
++                )));
++                #[cfg(not(target_arch = "wasm32"))]
++                {
++                    let candidates = self.resolve_dso_names(name);
++                    self.load_plugin_from_dso(&candidates)?
++                }
+             };
+@@ -149,2 +164,3 @@
+
++    #[cfg(not(target_arch = "wasm32"))]
+     fn resolve_dso_names(&self, name: &str) -> Vec<String> {
+@@ -160,2 +176,3 @@
+
++    #[cfg(not(target_arch = "wasm32"))]
+     fn try_load_library_from(candidates: &[String]) -> SudachiResult<(Library, &str)> {
+@@ -180,2 +197,3 @@
+
++    #[cfg(not(target_arch = "wasm32"))]
+     fn load_plugin_from_dso(
+--- a/sudachi/src/util/fxhash.rs
++++ b/sudachi/src/util/fxhash.rs
+@@ -58,2 +58,4 @@
+ #[cfg(target_pointer_width = "64")]
+ const SEED: usize = SEED64 as usize;
++#[cfg(target_pointer_width = "32")]
++const SEED: usize = SEED32 as usize;

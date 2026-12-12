@@ -28,3 +28,24 @@ def test_playground_queries_real_index():
         assert filtered["facets"] == {"連絡先": 1, "FAQ": 0}
         with pytest.raises(ValueError):
             query(index, {"q": "文" * 101})
+
+
+def test_playground_compares_token_spans_and_example_modes():
+    demo = run_path(str(Path(__file__).parents[1] / "demo" / "server.py"))
+    runtime = demo["runtime"]()
+    primary = runtime["examples"][0]["tokens"]
+    assert [len(line) for line in primary] == [9, 8, 7]
+    assert [t[0] for t in primary[0]][:2] == ["東京", "都"]
+    assert primary[1][0][0] == "東京都"
+    assert primary[2][2][0] == "検索エンジン"
+    for example in runtime["examples"]:
+        for line in example["tokens"]:
+            for token in line:
+                assert example["text"][token[7] : token[8]] == token[0]
+    text = "🍣 東京都の OAuth2 認証"
+    for line in demo["analyze"](text):
+        assert any(t[0] == "OAuth2" and t[4] == "識別子" for t in line)
+        assert all(text[t[7] : t[8]] == t[0] for t in line)
+    assert demo["analyze"]("") == [[], [], []]
+    with pytest.raises(ValueError):
+        demo["analyze"]("文" * 501)

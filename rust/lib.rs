@@ -28,6 +28,8 @@ use highlight::Highlights;
 use morphology::Analyzer;
 use query::{Request, exact_filter};
 
+type AnalysisResult<T> = PyResult<T>;
+
 fn runtime_error(error: impl std::fmt::Display) -> PyErr {
     PyRuntimeError::new_err(error.to_string())
 }

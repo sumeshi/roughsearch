@@ -1,6 +1,6 @@
+use crate::AnalysisResult;
 use crate::morphology::{Analyzer, normalize};
 use crate::variants;
-use pyo3::PyResult;
 use std::collections::HashMap;
 use std::ops::Range;
 use sudachi::analysis::Mode;
@@ -268,13 +268,13 @@ fn stopword(term: &str) -> bool {
 impl Analyzer {
     /// Sequence fields retain particles and punctuation. They are positional,
     /// unlike the bag of words, readings, prefixes and grams used for scoring.
-    pub fn surfaces(&self, text: &str) -> PyResult<Vec<String>> {
+    pub fn surfaces(&self, text: &str) -> AnalysisResult<Vec<String>> {
         let mut tokens = Vec::new();
         self.visit(text, Mode::A, |t| tokens.push(normalize(&text[t.span])))?;
         Ok(tokens)
     }
 
-    pub fn sequence(&self, text: &str) -> PyResult<Vec<(String, Range<usize>)>> {
+    pub fn sequence(&self, text: &str) -> AnalysisResult<Vec<(String, Range<usize>)>> {
         let mut words = Vec::new();
         self.visit(text, Mode::A, |t| {
             words.push((normalize(t.normalized), t.span));
@@ -282,7 +282,11 @@ impl Analyzer {
         Ok(words)
     }
 
-    fn words(&self, text: &str, mut sequence: Option<&mut IndexedText>) -> PyResult<Vec<Word>> {
+    fn words(
+        &self,
+        text: &str,
+        mut sequence: Option<&mut IndexedText>,
+    ) -> AnalysisResult<Vec<Word>> {
         let mut words = Vec::new();
         self.visit(text, Mode::A, |t| {
             if !t.keep && sequence.is_none() {
@@ -319,7 +323,7 @@ impl Analyzer {
     }
 
     /// Stable term frequency order. The search planner also accounts for IDF.
-    pub fn important(&self, text: &str, query: bool) -> PyResult<Vec<(Word, usize)>> {
+    pub fn important(&self, text: &str, query: bool) -> AnalysisResult<Vec<(Word, usize)>> {
         let words = if query {
             // Standalone kana in a question can be a reading, e.g. にんしょう.
             self.query(text, false)?
@@ -346,7 +350,7 @@ impl Analyzer {
         &self,
         text: &str,
         sequence: Option<&mut IndexedText>,
-    ) -> PyResult<Vec<Word>> {
+    ) -> AnalysisResult<Vec<Word>> {
         let mut words = self.words(text, sequence)?;
         // Preserve a standalone kana spelling even when Sudachi splits it
         // into particles (にんしょう → に / ん / しょう).
@@ -378,7 +382,7 @@ impl Analyzer {
         &self,
         text: &str,
         mut suggest: impl FnMut(&str, &str),
-    ) -> PyResult<IndexedText> {
+    ) -> AnalysisResult<IndexedText> {
         let mut indexed = IndexedText {
             sequence: String::with_capacity(text.len()),
             surface: Vec::new(),
@@ -418,7 +422,7 @@ impl Analyzer {
         Ok(indexed)
     }
 
-    pub fn query(&self, text: &str, prefix: bool) -> PyResult<Vec<Part>> {
+    pub fn query(&self, text: &str, prefix: bool) -> AnalysisResult<Vec<Part>> {
         let mut parts = Vec::new();
         let mut input = text.split_whitespace().peekable();
         while let Some(part) = input.next() {

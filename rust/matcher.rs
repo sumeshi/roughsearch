@@ -1,12 +1,49 @@
 //! Evaluate a pre-tokenized query against individual strings, without a writer.
-use crate::Reason;
+use crate::AnalysisResult;
 use crate::analyzer::{Part, cues};
-use crate::highlight::{Evaluation, Highlights, markup, reasons};
+use crate::highlight::{Evaluation, Highlights};
 use crate::morphology::{Analyzer, normalize};
-use crate::query::{Mode, Request};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{
+    Reason,
+    highlight::{markup, reasons},
+    query::Request,
+};
+#[cfg(not(target_arch = "wasm32"))]
 use pyo3::prelude::*;
 
-#[pyclass(frozen, module = "roughsearch._native")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Prefix,
+    All,
+    Any,
+    Natural,
+    Phrase,
+}
+
+impl Mode {
+    pub fn parse(mode: &str, fuzzy: bool) -> Result<Self, &'static str> {
+        let mode = match mode {
+            "prefix" => Mode::Prefix,
+            "all" => Mode::All,
+            "any" => Mode::Any,
+            "natural" => Mode::Natural,
+            "phrase" => Mode::Phrase,
+            _ => {
+                return Err("mode must be prefix, all, any, natural or phrase");
+            }
+        };
+        if mode == Mode::Phrase && fuzzy {
+            return Err("phrase mode does not support fuzzy matching");
+        }
+        Ok(mode)
+    }
+}
+
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    pyclass(frozen, module = "roughsearch._native")
+)]
 pub struct NativeMatcher {
     analyzer: Analyzer,
     positive: Highlights,
@@ -17,7 +54,7 @@ pub struct NativeMatcher {
 }
 
 impl NativeMatcher {
-    fn evaluate(&self, text: &str) -> PyResult<Evaluation> {
+    pub fn evaluate(&self, text: &str) -> AnalysisResult<Evaluation> {
         let mut result = self
             .positive
             .evaluate(&self.analyzer, text, &[], self.require_all)?;
@@ -69,30 +106,34 @@ fn proximity(terms: &[String], tokens: &[String]) -> f32 {
     best
 }
 
-#[pymethods]
 impl NativeMatcher {
-    #[new]
-    fn new(analyzer: &Analyzer, request: &Request, variants: bool) -> PyResult<Self> {
+    pub fn compile(
+        analyzer: &Analyzer,
+        input: &str,
+        mode: Mode,
+        fuzzy: bool,
+        variants: bool,
+    ) -> AnalysisResult<Self> {
         let mut positive = Highlights {
-            fuzzy: request.fuzzy,
+            fuzzy,
             ..Default::default()
         };
         let mut negative = Vec::new();
-        let mut pieces = request.text.split_whitespace().peekable();
+        let mut pieces = input.split_whitespace().peekable();
         let mut literals = Vec::new();
         while let Some(piece) = pieces.next() {
             let exclude = piece.strip_prefix('-').filter(|s| !s.is_empty());
             if exclude.is_none() {
                 literals.push(piece);
-                if matches!(request.mode, Mode::Phrase | Mode::Natural) {
+                if matches!(mode, Mode::Phrase | Mode::Natural) {
                     continue;
                 }
             }
             let literal = exclude.unwrap_or(piece);
-            let editing = request.mode == Mode::Prefix
+            let editing = mode == Mode::Prefix
                 && exclude.is_none()
                 && pieces.peek().is_none()
-                && !request.text.ends_with(char::is_whitespace);
+                && !input.ends_with(char::is_whitespace);
             for mut part in analyzer.query(literal, editing)? {
                 part.prepare(&normalize(literal), variants);
                 if exclude.is_some() {
@@ -106,13 +147,13 @@ impl NativeMatcher {
             }
         }
         let text = literals.join(" ");
-        if request.mode == Mode::Phrase {
+        if mode == Mode::Phrase {
             positive.phrase = analyzer
                 .sequence(&text)?
                 .into_iter()
                 .map(|(s, _)| s)
                 .collect();
-        } else if request.mode == Mode::Natural {
+        } else if mode == Mode::Natural {
             for (word, _) in analyzer.important(&text, true)?.into_iter().take(32) {
                 let key = word.term.clone();
                 let mut part = Part {
@@ -126,7 +167,7 @@ impl NativeMatcher {
             }
         }
         let mut surfaces = Vec::new();
-        if request.mode != Mode::Phrase && text.len() <= 512 {
+        if mode != Mode::Phrase && text.len() <= 512 {
             surfaces = analyzer.surfaces(&text)?;
             if !(2..=16).contains(&surfaces.len()) {
                 surfaces.clear();
@@ -136,10 +177,25 @@ impl NativeMatcher {
             analyzer: analyzer.clone(),
             positive,
             negative,
-            require_all: !matches!(request.mode, Mode::Any | Mode::Natural),
+            require_all: !matches!(mode, Mode::Any | Mode::Natural),
             cues: cues(&surfaces),
             surfaces,
         })
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[pymethods]
+impl NativeMatcher {
+    #[new]
+    fn new(analyzer: &Analyzer, request: &Request, variants: bool) -> PyResult<Self> {
+        Self::compile(
+            analyzer,
+            &request.text,
+            request.mode,
+            request.fuzzy,
+            variants,
+        )
     }
 
     fn score(&self, py: Python<'_>, text: &str) -> PyResult<f32> {

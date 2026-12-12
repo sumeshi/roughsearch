@@ -22,7 +22,7 @@ nav a svg {width:15px}
 nav a:hover,nav button:hover,.paging button:enabled:hover {color:var(--burnt)}
 main {padding-bottom:54px}
 .hero {padding:42px 0 22px;position:relative;isolation:isolate}
-.hero:before {content:"";position:absolute;inset:0 -3% 0 auto;width:62%;z-index:-1;background:url(/landscape.svg) right bottom/contain no-repeat}
+.hero:before {content:"";position:absolute;inset:0 -3% 0 auto;width:62%;z-index:-1;background:url(landscape.svg) right bottom/contain no-repeat}
 .eyebrow {font:bold 12px var(--mono);color:var(--burnt);letter-spacing:.14em;display:flex;gap:9px;align-items:center}
 .eyebrow:before {content:"";width:22px;height:2px;background:var(--orange)}
 h1,h2,h3,p {margin:0}
@@ -95,8 +95,8 @@ dd.roman {font:15px/1.5 var(--mono)}
 .sample div {justify-content:space-between}
 .sample span {gap:8px;font:600 13px var(--mono)}
 .sample svg {width:16px;color:#f59461}
-#copy {color:white;font-size:12px;padding:4px}
-#copy svg {color:#d8d7d1}
+#copy-python {color:white;font-size:12px;padding:4px}
+#copy-python svg {color:#d8d7d1}
 pre {white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 4px}
 code {color:#e5e4da;font:13px/1.65 var(--mono)}
 code b {color:#ffa373;font-weight:400}

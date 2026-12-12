@@ -16,14 +16,7 @@ use crate::{Fields, Filters, NativeIndex, runtime_error};
 use std::ops::Bound::{Excluded, Included};
 use tantivy::query::InvertedIndexRangeQuery;
 
-#[derive(PartialEq, Eq)]
-pub enum Mode {
-    Prefix,
-    All,
-    Any,
-    Natural,
-    Phrase,
-}
+use crate::matcher::Mode;
 
 #[pyclass(name = "NativeQuery", frozen, module = "roughsearch._native")]
 pub struct Request {
@@ -46,23 +39,7 @@ impl Request {
         synonyms: HashMap<String, Vec<String>>,
         source: Option<String>,
     ) -> PyResult<Self> {
-        let mode = match mode {
-            "prefix" => Mode::Prefix,
-            "all" => Mode::All,
-            "any" => Mode::Any,
-            "natural" => Mode::Natural,
-            "phrase" => Mode::Phrase,
-            _ => {
-                return Err(PyValueError::new_err(
-                    "mode must be prefix, all, any, natural or phrase",
-                ));
-            }
-        };
-        if mode == Mode::Phrase && fuzzy {
-            return Err(PyValueError::new_err(
-                "phrase mode does not support fuzzy matching",
-            ));
-        }
+        let mode = Mode::parse(mode, fuzzy).map_err(PyValueError::new_err)?;
         Ok(Self {
             text,
             mode,

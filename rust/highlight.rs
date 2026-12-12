@@ -1,4 +1,4 @@
-use pyo3::PyResult;
+use crate::AnalysisResult;
 use std::ops::Range;
 
 use crate::Reason;
@@ -88,7 +88,7 @@ impl Highlights {
         text: &str,
         other: &[&str],
         require_all: bool,
-    ) -> PyResult<Evaluation> {
+    ) -> AnalysisResult<Evaluation> {
         let mut score = 0.0;
         let mut matches = Vec::new();
         let seq = if self.fuzzy || !self.phrase.is_empty() {
@@ -232,6 +232,7 @@ impl Highlights {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn snippet(text: &str, matches: &[Match]) -> Option<String> {
     let first = &matches.first()?.span;
     let start = text[..first.start]
@@ -247,6 +248,7 @@ pub fn snippet(text: &str, matches: &[Match]) -> Option<String> {
     Some(markup(text, matches, start..end))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn markup(text: &str, matches: &[Match], range: Range<usize>) -> String {
     let mut spans = matches.iter().map(|m| m.span.clone()).peekable();
     let Range { start, end } = range;

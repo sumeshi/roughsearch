@@ -3,13 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>検索デモ · roughsearch</title>
+  <title>トークンの可視化 · roughsearch</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/style.css">
-  <script defer src="/app.js"></script>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="tokens.css">
+  <script defer src="app.js"></script>
+  <script defer src="tokens.js"></script>
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="blocks" viewBox="0 0 24 24"><rect x="3" y="4" width="6" height="6" rx="1.5"/><rect x="13" y="4" width="8" height="6" rx="1.5"/><rect x="3" y="14" width="10" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></symbol>
     <symbol id="glass" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.5"/><path d="m16 16 5 5"/></symbol>
     <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14"/></symbol>
@@ -24,11 +27,14 @@
     <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   </svg>
   <header><div class="wrap bar">
-    <a class="brand" href="/" aria-label="roughsearch ホーム">
+    <a class="brand" href="#tokens" aria-label="roughsearch ホーム">
       <svg viewBox="0 0 36 36" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round"><circle cx="15" cy="15" r="12"/><path d="M24 24l9 9M8 17l5-5 4 4 5-5"/></g></svg>
       roughsearch
     </a>
-    <span id="version"></span>
+    <div class="tabs">
+      <a href="#tokens" aria-current="page"><svg><use href="#blocks"/></svg>形態素解析</a>
+      <a href="#search"><svg><use href="#glass"/></svg>文書検索</a>
+    </div>
     <nav>
       <button id="help"><svg><use href="#book"/></svg>使い方</button>
       <a href="https://github.com/sumeshi/roughsearch" target="_blank" rel="noopener">GitHub <svg><use href="#arrow"/></svg></a>
@@ -36,9 +42,47 @@
   </div></header>
 
   <main class="wrap">
+    <button id="engine" disabled>準備中</button>
+    <div id="tokens">
+      <section class="intro">
+        <h1>トークンの可視化</h1>
+        <p>同じ文章を Sudachi の 3 つの分割モードで比較できます。</p>
+      </section>
+      <section class="editor">
+        <textarea id="sentence" aria-label="解析する文章" rows="2" maxlength="500" placeholder="解析する文章を入力" spellcheck="false">東京都で検索エンジンを作った。</textarea>
+        <button id="erase" aria-label="文章を消去"><svg><use href="#cross"/></svg></button>
+        <div class="presets"><span>例文</span><div id="presets"></div><output id="length" for="sentence"></output></div>
+      </section>
+      <section class="comparison">
+        <div class="compare-title">
+          <h2>分割結果</h2>
+          <div class="annotations" aria-label="トークンの補足表示" role="group">
+            <button aria-pressed="true" data-label="pos">品詞</button>
+            <button aria-pressed="false" data-label="reading">読み</button>
+            <button aria-pressed="false" data-label="romaji">ローマ字</button>
+          </div>
+        </div>
+        <div class="sheet">
+          <div id="rows" aria-live="polite"></div>
+          <div class="colors">
+            <label class="select">
+              <svg class="palette" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 21a9.5 9.5 0 1 1 8-10c0 5-4 3-7 4s2 5-1 6Z"/><circle cx="7" cy="10" r="1"/><circle cx="11" cy="6.5" r="1"/><circle cx="16" cy="8" r="1"/></svg>
+              <select id="color-by" aria-label="色分け">
+                <option value="pos">品詞別</option><option value="mode">モード別</option>
+              </select>
+              <svg><use href="#down"/></svg>
+            </label>
+            <div id="legend" aria-label="強調する項目"></div>
+          </div>
+        </div>
+        <div id="inspect" aria-live="polite"></div>
+        <span id="notice" role="status"></span>
+      </section>
+    </div>
+    <div id="search" hidden>
     <section class="hero">
       <div class="eyebrow">PLAYGROUND</div>
-      <h1>検索デモ</h1>
+      <h1>文書検索</h1>
       <p><span id="size"></span>件の文書を日本語・英語・ローマ字で検索できます。</p>
     </section>
     <form role="search">
@@ -76,14 +120,27 @@
           <div class="suggest"><h3>入力候補</h3><div id="suggestions"></div></div>
         </div>
         <div class="sample">
-          <div><span><svg><use href="#code"/></svg>Python</span><button id="copy" aria-label="コードをコピー"><svg><use href="#copy"/></svg></button></div>
+          <div><span><svg><use href="#code"/></svg>Python</span><button id="copy-python" aria-label="コードをコピー"><svg><use href="#copy"/></svg></button></div>
           <pre><code id="python"></code></pre>
         </div>
       </aside>
     </div>
+    </div>
+    <div id="loading" hidden role="status">
+      <span id="message"></span><progress max="1" aria-label="辞書の読み込み"></progress><button id="retry" hidden>再試行</button>
+    </div>
+    <footer>
+      <span>SudachiDict Core</span>
+      <span id="version"></span>
+      <a id="licenses" href="licenses.txt" hidden>ライセンス</a>
+    </footer>
   </main>
   <dialog>
     <div class="bar"><h2>デモの使い方</h2><button aria-label="閉じる"><svg><use href="#cross"/></svg></button></div>
+    <h3>形態素解析</h3>
+    <p>A は短い単位、B は中くらいの単位、C は複合語をまとめた長い単位で表示します。色分けは品詞別とモード別を切り替えられます。語を選ぶと原形、読み、文字位置を確認できます。各行のコピーボタンで分かち書きをコピーできます。</p>
+    <p id="engine-help"></p>
+    <h3>文書検索</h3>
     <p>入力すると Roughsearch がサンプル文書を検索します。結果を選ぶと、一致した語の読み方や箇所を確認できます。</p>
     <dl>
       <dt>前方一致</dt><dd>最後の語を入力途中のまま検索します。</dd>
@@ -92,7 +149,7 @@
       <dt>自然文</dt><dd>文章から重要な語を抽出します。</dd>
       <dt>フレーズ</dt><dd>語が同じ順番で隣り合う文書を探します。</dd>
     </dl>
-    <p>あいまい検索では、3 文字以上の語の 1 文字の誤りを許容します。スコアは同じ検索結果の中で比較してください。所要時間はサーバー側の検索処理のみです。</p>
+    <p>あいまい検索では、3 文字以上の語の 1 文字の誤りを許容します。スコアは同じ検索結果の中で比較してください。所要時間は検索処理のみです。</p>
   </dialog>
 </body>
 </html>

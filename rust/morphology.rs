@@ -1,20 +1,26 @@
 //! One tokenizer for public morphology, indexing, queries and highlighting.
 use std::ops::Range;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock};
 
-use aho_corasick::{AhoCorasick, MatchKind};
+use aho_corasick::AhoCorasick;
+#[cfg(not(target_arch = "wasm32"))]
+use aho_corasick::MatchKind;
+#[cfg(not(target_arch = "wasm32"))]
 use pyo3::exceptions::PyValueError;
+#[cfg(not(target_arch = "wasm32"))]
 use pyo3::prelude::*;
 use regex::Regex;
 use sudachi::analysis::stateless_tokenizer::StatelessTokenizer;
 use sudachi::analysis::{Mode, Tokenize};
+#[cfg(not(target_arch = "wasm32"))]
 use sudachi::config::Config;
 use sudachi::dic::dictionary::JapaneseDictionary;
 use unicode_normalization::UnicodeNormalization;
 use wana_kana::{ConvertJapanese, IsJapaneseStr};
 
-use crate::runtime_error;
+use crate::{AnalysisResult, runtime_error};
 
 // Identify technical names before Sudachi can split OAuth2, C++, Node.js, HTTP/2.
 static IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
@@ -35,11 +41,15 @@ struct Lexicon {
     entries: Vec<Entry>,
 }
 
-#[pyclass(name = "NativeAnalyzer", frozen, module = "roughsearch._native")]
+#[cfg_attr(
+    not(target_arch = "wasm32"),
+    pyclass(name = "NativeAnalyzer", frozen, module = "roughsearch._native")
+)]
 #[derive(Clone)]
 pub struct Analyzer {
     dictionary: Arc<JapaneseDictionary>,
     custom: Option<Arc<Lexicon>>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub format: String,
 }
 
@@ -56,13 +66,54 @@ pub struct Morph<'a> {
 }
 
 impl Analyzer {
+    #[cfg(target_arch = "wasm32")]
+    pub fn embedded(dictionary: JapaneseDictionary) -> Self {
+        Self {
+            dictionary: Arc::new(dictionary),
+            custom: None,
+        }
+    }
+
+    pub fn tokens(&self, text: &str, mode: Mode) -> AnalysisResult<Vec<Token>> {
+        let mut result = Vec::new();
+        let (mut last, mut offset) = (0, 0);
+        self.visit(text, mode, |t| {
+            let surface = &text[t.span.clone()];
+            let start = offset + text[last..t.span.start].chars().count();
+            offset = start + surface.chars().count();
+            last = t.span.end;
+            let reading = if t.reading.is_empty() {
+                surface.to_owned()
+            } else {
+                t.reading.to_katakana()
+            };
+            let romaji = if reading.as_str().is_kana() {
+                reading.to_romaji()
+            } else {
+                reading.clone()
+            };
+            result.push((
+                surface.to_owned(),
+                t.lemma.to_owned(),
+                normalize(t.normalized),
+                t.pos.to_owned(),
+                t.subpos.to_owned(),
+                reading,
+                romaji,
+                start,
+                offset,
+            ));
+        })?;
+        Ok(result)
+    }
+
     fn japanese(
         &self,
         text: &str,
         range: Range<usize>,
         mode: Mode,
         emit: &mut impl FnMut(Morph<'_>),
-    ) -> PyResult<()> {
+    ) -> AnalysisResult<()> {
         let tokenizer = StatelessTokenizer::new(self.dictionary.as_ref());
         let mut start = range.start;
         while start < range.end {
@@ -110,7 +161,7 @@ impl Analyzer {
         range: Range<usize>,
         mode: Mode,
         emit: &mut impl FnMut(Morph<'_>),
-    ) -> PyResult<()> {
+    ) -> AnalysisResult<()> {
         let mut start = range.start;
         for m in IDENTIFIER.find_iter(&text[range.clone()]) {
             let span = range.start + m.start()..range.start + m.end();
@@ -130,7 +181,12 @@ impl Analyzer {
         self.japanese(text, start..range.end, mode, emit)
     }
 
-    pub fn visit(&self, text: &str, mode: Mode, mut emit: impl FnMut(Morph<'_>)) -> PyResult<()> {
+    pub fn visit(
+        &self,
+        text: &str,
+        mode: Mode,
+        mut emit: impl FnMut(Morph<'_>),
+    ) -> AnalysisResult<()> {
         let mut start = 0;
         if let Some(custom) = &self.custom {
             for m in custom.matcher.find_iter(text) {
@@ -153,7 +209,7 @@ impl Analyzer {
     }
 }
 
-type Token = (
+pub type Token = (
     String,
     String,
     String,
@@ -165,6 +221,7 @@ type Token = (
     usize,
 );
 
+#[cfg(not(target_arch = "wasm32"))]
 #[pymethods]
 impl Analyzer {
     #[new]
@@ -207,38 +264,7 @@ impl Analyzer {
 
     fn analyze(&self, py: Python<'_>, text: &str, mode: &str) -> PyResult<Vec<Token>> {
         let mode: Mode = mode.parse().map_err(PyValueError::new_err)?;
-        py.detach(|| {
-            let mut result = Vec::new();
-            let (mut last, mut offset) = (0, 0);
-            self.visit(text, mode, |t| {
-                let surface = &text[t.span.clone()];
-                let start = offset + text[last..t.span.start].chars().count();
-                offset = start + surface.chars().count();
-                last = t.span.end;
-                let reading = if t.reading.is_empty() {
-                    surface.to_owned()
-                } else {
-                    t.reading.to_katakana()
-                };
-                let romaji = if reading.as_str().is_kana() {
-                    reading.to_romaji()
-                } else {
-                    reading.clone()
-                };
-                result.push((
-                    surface.to_owned(),
-                    t.lemma.to_owned(),
-                    normalize(t.normalized),
-                    t.pos.to_owned(),
-                    t.subpos.to_owned(),
-                    reading,
-                    romaji,
-                    start,
-                    offset,
-                ));
-            })?;
-            Ok(result)
-        })
+        py.detach(|| self.tokens(text, mode))
     }
 
     fn render(&self, py: Python<'_>, text: &str, mode: &str, roman: bool) -> PyResult<String> {
