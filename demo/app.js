@@ -2,7 +2,7 @@
 const $ = (selector) => document.querySelector(selector);
 const input = $("#query"),
   mode = $("#mode"),
-  category = $("#category"),
+  author = $("#author"),
   fuzzy = $("#fuzzy");
 const browseSize = 10;
 const resultSize = 5;
@@ -17,13 +17,6 @@ const kinds = {
   partial: "部分一致",
   fuzzy: "あいまい一致",
 };
-const icons = {
-  文学: "book",
-  ガイド: "book",
-  リファレンス: "code",
-  FAQ: "question",
-  連絡先: "person",
-};
 const mobile = window.matchMedia("(max-width:560px)");
 let historyKeys = [null],
   data,
@@ -37,14 +30,11 @@ function node(tag, text, cls) {
   if (cls) element.className = cls;
   return element;
 }
-function icon(id) {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg"),
-    use = document.createElementNS(ns, "use");
-  svg.classList.add(id);
-  use.setAttribute("href", "#" + id);
-  svg.append(use);
-  return svg;
+function bookLink(link, title) {
+  const source = runtime.sources[title];
+  link.href = source.url;
+  link.querySelector("span").textContent = source.author + "『" + title + "』";
+  link.title = "青空文庫の図書カードを開く";
 }
 function chips(target, labels) {
   target.replaceChildren(
@@ -61,11 +51,11 @@ function chips(target, labels) {
 }
 
 // Rust offsets count Unicode code points. JS slice() on a string uses UTF-16.
-function marked(hit, field, tag, cls) {
-  const parent = node(tag, undefined, cls),
-    text = Array.from(hit[field]);
+function marked(hit) {
+  const parent = node("span", undefined, "excerpt"),
+    text = Array.from(hit.body);
   let cursor = 0;
-  for (const m of hit.matches.filter((m) => m.field === field)) {
+  for (const m of hit.matches) {
     if (m.end <= cursor) continue;
     parent.append(
       text.slice(cursor, m.start).join(""),
@@ -77,8 +67,7 @@ function marked(hit, field, tag, cls) {
   return parent;
 }
 function describe(hit) {
-  const main = hit.matches.find((m) => m.field === "title") || hit.matches[0];
-  return kinds[main?.kind] || "一致";
+  return kinds[hit.matches[0]?.kind] || "一致";
 }
 function choose(hit) {
   selected = hit;
@@ -89,13 +78,11 @@ function choose(hit) {
   const term = node("div", undefined, "term");
   term.append(node("strong", hit.term), node("span", describe(hit), "badge"));
   const items = node("dl");
-  const fields = [
-    ...new Set(hit.matches.map((m) => (m.field === "title" ? "タイトル" : "本文"))),
-  ].join("、");
+  bookLink($("#hit-source"), hit.title);
   for (const [label, value] of [
     ["読み", hit.reading],
     ["ローマ字", hit.roman],
-    ["一致箇所", fields],
+    ["一致箇所", new Set(hit.matches.map((m) => m.start + ":" + m.end)).size + " か所"],
     ["スコア", hit.score.toFixed(3)],
   ]) {
     items.append(
@@ -115,7 +102,7 @@ function choose(hit) {
 function render(result) {
   data = result;
   const browsing = !input.value.trim();
-  $("#doc-label").textContent = browsing ? "サンプル文書" : "文書の検索結果";
+  $("#doc-label").textContent = browsing ? "小説の一節" : "小説の検索結果";
   $("#doc-count").textContent = result.total + " 件";
   $("aside").hidden = browsing || !result.hits.length;
   $(".time").hidden = result.ms == null;
@@ -123,18 +110,18 @@ function render(result) {
   $("#ms").textContent = result.ms == null ? "" : result.ms.toFixed(2) + " ms";
   const rows = $("#hits");
   rows.replaceChildren();
-  const categoryName = category.value;
-  category.replaceChildren(
-    new Option("全カテゴリー", ""),
+  const authorName = author.value;
+  author.replaceChildren(
+    new Option("すべての作家", ""),
     ...Object.entries(result.facets).map(
       ([name, count]) => new Option(name + " (" + count + ")", name),
     ),
   );
-  category.value = categoryName;
+  author.value = authorName;
   chips($("#suggestions"), result.suggestions);
   $(".suggest").hidden = !result.suggestions.length;
   if (!result.hits.length) {
-    rows.append(node("p", "一致する文書がありません。検索語や条件を変えてください。", "empty"));
+    rows.append(node("p", "一致する一節がありません。検索語や条件を変えてください。", "empty"));
   }
   const top = result.hits[0]?.score || 1;
   result.hits.forEach((hit) => {
@@ -143,8 +130,9 @@ function render(result) {
     if (browsing) {
       row.classList.add("browse");
       row.append(
-        node("span", hit.category, "label"),
+        node("span", hit.author, "label"),
         node("strong", hit.title),
+        node("span", hit.body, "preview"),
         node("span", "解析する", "open-label"),
       );
       row.onclick = () => openDocument(hit);
@@ -153,9 +141,9 @@ function render(result) {
     }
     const content = node("span", undefined, "content");
     content.append(
-      node("span", hit.category + "　·　" + describe(hit), "label"),
-      marked(hit, "title", "strong"),
-      marked(hit, "body", "span", "excerpt"),
+      node("span", hit.author + "　·　" + describe(hit), "label"),
+      node("strong", hit.title),
+      marked(hit),
     );
     const score = node("span", hit.score.toFixed(2), "score");
     score.setAttribute("aria-label", "スコア " + hit.score.toFixed(2));
@@ -164,7 +152,7 @@ function render(result) {
     fill.style.width = Math.min(100, (hit.score / top) * 100) + "%";
     meter.append(fill);
     score.append(meter);
-    row.append(icon(icons[hit.category] || "file"), content, score);
+    row.append(content, score);
     row.onclick = () => choose(hit);
     rows.append(row);
   });
@@ -176,27 +164,16 @@ function render(result) {
   $("#range").textContent = start + 1 + "–" + (start + result.hits.length) + " / " + result.total;
 }
 // Static builds use the same code for precomputed examples and live Wasm
-// results. Field ranges are Unicode code points in "title\nbody".
+// results. The offsets refer directly to the text opened in the editor.
 function firstTerm([, , reasons]) {
   return reasons?.[0]?.[3] || "";
 }
 
 function documentHit(row) {
   const [id, score, reasons = [], reading, roman] = row;
-  const [category, title, body] = runtime.documents[id];
-  const matches = [];
-  const split = Array.from(title).length;
-  for (const [, kind, , , start, end] of reasons) {
-    if (start < split) matches.push({ field: "title", kind, start, end: Math.min(split, end) });
-    if (end > split + 1)
-      matches.push({
-        field: "body",
-        kind,
-        start: Math.max(0, start - split - 1),
-        end: end - split - 1,
-      });
-  }
-  return { id, score, title, body, category, matches, term: firstTerm(row), reading, roman };
+  const [author, title, body] = runtime.documents[id];
+  const matches = reasons.map(([, kind, , , start, end]) => ({ kind, start, end }));
+  return { id, score, title, body, author, matches, term: firstTerm(row), reading, roman };
 }
 
 function documentPage(results, ms) {
@@ -206,9 +183,9 @@ function documentPage(results, ms) {
   for (const row of results) {
     const group = runtime.documents[row[0]][0];
     facets[group] = (facets[group] || 0) + 1;
-    if (!category.value || group === category.value) hits.push(row);
+    if (!author.value || group === author.value) hits.push(row);
   }
-  if (category.value) facets[category.value] ??= 0;
+  if (author.value) facets[author.value] ??= 0;
   const start = Number(historyKeys.at(-1));
   if (input.value.trim()) hits.sort(([idA, scoreA], [idB, scoreB]) => scoreB - scoreA || idA - idB);
   return {
@@ -234,7 +211,7 @@ async function documentsFor(options, signal) {
   if (!options.q) return documentPage(runtime.documents.map((_, i) => [i]));
   const params = new URLSearchParams(options);
   if (!runtime.dictionary) {
-    params.set("category", category.value);
+    params.set("author", author.value);
     if (historyKeys.at(-1)) params.set("cursor", historyKeys.at(-1));
     return requestData("search", params, signal);
   }
@@ -310,13 +287,13 @@ function initSearch() {
   };
   $("#clear").onclick = () => {
     input.value = "";
-    category.value = "";
+    author.value = "";
     updateQuery(0);
     input.focus();
   };
   $("#open-document").onclick = () => openDocument(selected);
   mode.onchange = fuzzy.onchange = () => updateQuery(0);
-  category.onchange = () => scheduleDocuments(0);
+  author.onchange = () => scheduleDocuments(0);
   mobile.addEventListener("change", () => choose(selected));
   scheduleDocuments(0);
 }

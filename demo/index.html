@@ -17,10 +17,6 @@
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14"/></symbol>
     <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></symbol>
     <symbol id="stack" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
-    <symbol id="file" viewBox="0 0 24 24"><path d="M14 2H5v20h14V7l-5-5v5h5M9 12h6m-6 4h5"/></symbol>
-    <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10 0 5-5-5-5m-3-4-4 18"/></symbol>
-    <symbol id="question" viewBox="0 0 24 24"><path d="M9 9a3 3 0 1 1 4 3q-1 0-1 2m0 3h.01M3 21l1-5a10 10 0 1 1 4 4z"/></symbol>
-    <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></symbol>
     <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></symbol>
     <symbol id="timer" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6l4 2"/></symbol>
     <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
@@ -50,7 +46,7 @@
     <section class="editor">
       <textarea id="sentence" aria-label="解析する文章" rows="6" placeholder="テキストを入力またはペースト" spellcheck="false"></textarea>
       <div class="edit-tools">
-        <a id="source" href="https://www.aozora.gr.jp/cards/000081/card1935.html" target="_blank" rel="noopener" hidden>宮沢賢治『ポラーノの広場』<svg><use href="#arrow"/></svg></a>
+        <a id="source" target="_blank" rel="noopener" hidden><span></span><svg><use href="#arrow"/></svg></a>
         <button id="restore" hidden>元の本文に戻す</button>
         <button id="erase">クリア</button>
         <button id="copy-input" aria-label="入力文をコピー" title="入力文をコピー"><svg><use href="#copy"/></svg></button>
@@ -67,10 +63,10 @@
         <button aria-pressed="false" aria-label="C 長単位">C<span>長単位</span></button>
       </div>
     </section>
-    <div class="query-tools" role="search" aria-label="本文とサンプル文書を検索">
+    <div class="query-tools" role="search" aria-label="本文と小説の抜粋を検索">
       <div class="find-bar">
         <svg><use href="#glass"/></svg>
-        <input id="query" type="search" maxlength="100" aria-label="検索語" placeholder="本文と文書を検索" autocomplete="off" spellcheck="false">
+        <input id="query" type="search" maxlength="100" aria-label="検索語" placeholder="本文と小説を検索" autocomplete="off" spellcheck="false">
         <button id="clear" title="検索をクリア (Esc)" aria-label="検索をクリア" hidden><svg><use href="#cross"/></svg></button>
         <label class="select">
           <select id="mode" aria-label="検索モード">
@@ -118,10 +114,10 @@
       <div class="grid">
         <section class="results">
           <div class="tools">
-            <h2 id="doc-title"><span id="doc-label">サンプル文書</span> <span id="total" aria-live="polite"></span></h2>
+            <h2 id="doc-title"><span id="doc-label">小説の一節</span> <span id="total" aria-live="polite"></span></h2>
             <span class="time"><svg><use href="#timer"/></svg><span id="ms"></span></span>
             <label class="select">
-              <select id="category" aria-label="カテゴリー"><option value="">全カテゴリー</option></select>
+              <select id="author" aria-label="作家で絞り込み"><option value="">すべての作家</option></select>
               <svg><use href="#down"/></svg>
             </label>
           </div>
@@ -132,7 +128,8 @@
           <div class="panel">
             <h2><svg><use href="#stack"/></svg>一致の詳細</h2>
             <div id="detail"></div>
-            <button id="open-document">この文書を解析 <svg><use href="#arrow"/></svg></button>
+            <a id="hit-source" target="_blank" rel="noopener"><span></span><svg><use href="#arrow"/></svg></a>
+            <button id="open-document">この一節を解析 <svg><use href="#arrow"/></svg></button>
             <div class="suggest"><h3>入力候補</h3><div id="suggestions"></div></div>
           </div>
         </aside>
@@ -145,7 +142,7 @@
       <button id="engine" disabled>準備中</button>
       <span>SudachiDict Core</span>
       <span id="version"></span>
-      <a id="licenses" href="licenses.txt" hidden>ライセンス</a>
+      <a id="licenses" href="licenses.txt" hidden>出典とライセンス</a>
     </footer>
   </main>
 </body>

@@ -58,8 +58,8 @@ function search({ q, mode, fuzzy }) {
   const matcher = engine.compile(q, mode, fuzzy === "1");
   const results = [];
   try {
-    for (const [id, [, title, body]] of documents.entries()) {
-      const [score, reasons] = JSON.parse(matcher.inspect(title + "\n" + body));
+    for (const [id, [, , body]] of documents.entries()) {
+      const [score, reasons] = JSON.parse(matcher.inspect(body));
       if (!score) continue;
       const term = reasons[0]?.[3] || "";
       const tokens = JSON.parse(engine.analyze(term))[2];

@@ -13,8 +13,8 @@ def test_playground_queries_real_index():
     demo = run_path(str(Path(__file__).parents[1] / "demo" / "server.py"))
     query = demo["run_query"]
     with demo["build_index"]() as index:
-        result = query(index, {"q": "にんしょう"})
-        assert result["total"] == 12
+        result = query(index, {"q": "ねこ"})
+        assert result["total"] == 8
         assert len(result["hits"]) == 5
 
         def ids(spelling):
@@ -31,23 +31,50 @@ def test_playground_queries_real_index():
             assert len(found) == result["total"]
             return found
 
-        expected = ids("にんしょう")
-        for spelling in ("認証", "ninshou", "にんsh"):
+        expected = ids("ねこ")
+        for spelling in ("ネコ", "neko", "ねk"):
             assert ids(spelling) == expected
-        assert (
-            query(index, {"q": "にんしょう", "category": "FAQ"})["total"]
-            == result["facets"]["FAQ"]
-        )
-        assert query(index, {"q": "さとうたろう"})["hits"][0]["title"] == "佐藤太郎"
-        filtered = query(index, {"q": "佐藤", "category": "FAQ"})
+        assert query(index, {"q": "ねこ", "author": "夏目漱石"})["total"] == 4
+        assert result["facets"] == {"夏目漱石": 4, "萩原朔太郎": 4}
+        # A matching title must not turn all ten excerpts into hits.
+        assert all("猫" in demo["DOCUMENTS"][i][2] for i in expected)
+        filtered = query(index, {"q": "ねこ", "author": "中島敦"})
         assert filtered["total"] == 0
-        assert filtered["facets"] == {"連絡先": 1, "レシピ": 2, "FAQ": 0}
-        assert query(index, {"q": "青"})["total"] == 5
-        literature = query(index, {"q": "青", "category": "文学"})
-        assert len(literature["hits"]) == 2
-        assert all(hit["body"] in demo["POLANO"] for hit in literature["hits"])
+        assert filtered["facets"] == {**result["facets"], "中島敦": 0}
+        assert query(index, {"q": "青"})["total"] == 10
+        polano = query(index, {"q": "いーは", "author": "宮沢賢治"})
+        assert len(polano["hits"]) == 2
+        assert all(hit["body"] in demo["POLANO"] for hit in polano["hits"])
+        for hit in polano["hits"]:
+            assert hit["title"] == "ポラーノの広場"
+            assert hit["author"] == "宮沢賢治"
+            for match in hit["matches"]:
+                assert hit["body"][match["start"] : match["end"]] == "イーハトーヴォ"
         with pytest.raises(ValueError):
             query(index, {"q": "文" * 101})
+
+
+def test_playground_excerpt_sources():
+    demo = run_path(str(Path(__file__).parents[1] / "demo" / "server.py"))
+    runtime = demo["runtime"]()
+    documents = runtime["documents"]
+    assert len(documents) == len({body for _, _, body in documents}) == 100
+    titles = Counter(title for _, title, _ in documents)
+    assert len(titles) == 10 and set(titles.values()) == {10}
+    assert {title for _, title, _ in documents[:10]} == set(titles)
+    assert {author for author, _, _ in documents[:10]} == {
+        b["author"] for b in demo["BOOKS"].values()
+    }
+    assert set(titles) == set(runtime["sources"])
+    for author, title, body in documents:
+        source = runtime["sources"][title]
+        assert source["author"] == author
+        assert source["url"].startswith("https://www.aozora.gr.jp/cards/")
+        credits = "\n".join(demo["BOOKS"][title]["credits"])
+        assert all(
+            field in credits for field in ("底本：", "入力：", "青空文庫作成ファイル")
+        )
+        assert not any(marker in body for marker in ("※", "《", "》", "［＃", "｜"))
 
 
 def test_playground_compares_token_spans_and_example_modes():
@@ -55,11 +82,6 @@ def test_playground_compares_token_spans_and_example_modes():
     runtime = demo["runtime"]()
     polano = runtime["examples"][0]
     assert len(polano["text"]) == 259
-    documents = runtime["documents"]
-    assert len(documents) == len({title for _, title, _ in documents}) == 100
-    categories = Counter(group for group, _, _ in documents)
-    assert len(categories) == 10 and set(categories.values()) == {10}
-    assert {group for group, _, _ in documents[:10]} == set(categories)
     assert polano["matches"]["青"] == [
         ("exact", 29, 30, 16.0),
         ("prefix", 186, 188, 8.0),

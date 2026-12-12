@@ -19,32 +19,29 @@ from roughsearch.index import SearchMode
 
 MODES: tuple[SplitMode, ...] = ("A", "B", "C")
 MAX_CHARACTERS = 20_000
-# 宮沢賢治「ポラーノの広場」序文（青空文庫、作品 ID 1935）
-# The same five excerpts form the two paragraphs in the editor.
-PASSAGES = [
-    (
-        "風とそら",
-        "あのイーハトーヴォのすきとおった風、夏でも底に冷たさをもつ青いそら、",
-    ),
-    ("市と郊外", "うつくしい森で飾られたモリーオ市、郊外のぎらぎらひかる草の波。"),
-    (
-        "ひとたち",
-        "またそのなかでいっしょになったたくさんのひとたち、ファゼーロとロザーロ、羊飼のミーロや、顔の赤いこどもたち、地主のテーモ、山猫博士のボーガント・デストゥパーゴなど、",
-    ),
-    (
-        "石の建物",
-        "いまこの暗い巨きな石の建物のなかで考えていると、みんなむかし風のなつかしい青い幻燈のように思われます。",
-    ),
-    (
-        "あの年の記録",
-        "では、わたくしはいつかの小さなみだしをつけながら、しずかにあの年のイーハトーヴォの五月から十月までを書きつけましょう。",
-    ),
+ROOT = Path(__file__).parent
+BOOKS = json.loads((ROOT / "books.json").read_text(encoding="utf-8"))
+
+
+def load_passages() -> dict[str, list[str]]:
+    passages: dict[str, list[str]] = {}
+    with (ROOT / "documents.tsv").open(encoding="utf-8", newline="") as source:
+        for title, text in csv.reader(source, delimiter="\t"):
+            passages.setdefault(title, []).append(text)
+    return passages
+
+
+PASSAGES = load_passages()
+# Show one excerpt per book on the first page, retaining their order within each work.
+DOCUMENTS = [
+    (BOOKS[title]["author"], title, text)
+    for row in zip_longest(*PASSAGES.values())
+    for title, text in zip(PASSAGES, row)
+    if text is not None
 ]
-POLANO = (
-    "".join(text for _, text in PASSAGES[:2])
-    + "\n　"
-    + "".join(text for _, text in PASSAGES[2:])
-)
+# The opening example spans three sentences in two paragraphs.
+opening = PASSAGES["ポラーノの広場"]
+POLANO = opening[0] + "\n　" + opening[1] + opening[2]
 EXAMPLES = [
     ("ポラーノの広場", POLANO),
     ("複合語", "東京都で検索エンジンを作った。"),
@@ -52,38 +49,7 @@ EXAMPLES = [
     ("日英混在", "Python から OAuth2 の認証トークンを更新する。"),
     ("活用形", "昨日は雨だったので、家で本を読んでいました。"),
 ]
-QUERIES = [
-    "青",
-    "モリ",
-    "いーは",
-    "佐藤",
-    "認証",
-    "にんしょう",
-    "認証 トークン",
-    "にんsh",
-    "パイソン",
-    "ログインできない",
-]
-ROOT = Path(__file__).parent
-
-
-def load_documents() -> list[tuple[str, str, str]]:
-    """Interleave categories so the first page shows a sample of each."""
-    groups = {
-        "文学": [("文学", f"ポラーノの広場・{name}", text) for name, text in PASSAGES]
-    }
-    with (ROOT / "documents.tsv").open(encoding="utf-8", newline="") as source:
-        for category, title, body in csv.reader(source, delimiter="\t"):
-            groups.setdefault(category, []).append((category, title, body))
-    return [
-        doc
-        for batch in zip_longest(*groups.values())
-        for doc in batch
-        if doc is not None
-    ]
-
-
-DOCUMENTS = load_documents()
+QUERIES = ["青", "モリ", "いーは", "猫", "ねこ", "れもん", "そら", "月", "花", "猫 町"]
 
 STATIC = {
     "/": ("index.html", "text/html"),
@@ -115,6 +81,10 @@ def runtime() -> dict:
         "version": rs.__version__,
         "maxCharacters": MAX_CHARACTERS,
         "documents": DOCUMENTS,
+        "sources": {
+            title: {"author": book["author"], "url": book["url"]}
+            for title, book in BOOKS.items()
+        },
         "queries": QUERIES,
         "examples": [
             {
@@ -131,8 +101,10 @@ def runtime() -> dict:
 def build_index() -> rs.Index:
     index = rs.Index()
     index.upsert_many(
-        (i, title, body, {"category": category})
-        for i, (category, title, body) in enumerate(DOCUMENTS)
+        # Only the actual passage is searchable. Repeated book titles would
+        # otherwise make e.g. a search for 猫 match every passage from 猫町.
+        (i, "", body, {"author": author})
+        for i, (author, _, body) in enumerate(DOCUMENTS)
     )
     return index
 
@@ -141,8 +113,8 @@ def run_query(index: rs.Index, params: dict[str, str]) -> dict:
     q = params.get("q", "")
     if len(q) > 100:
         raise ValueError("検索語は 100 文字までです。")
-    category = params.get("category")
-    filters = {"category": category} if category else None
+    author = params.get("author")
+    filters = {"author": author} if author else None
     mode = cast(SearchMode, params.get("mode", "prefix"))
     fuzzy = params.get("fuzzy") == "1"
     start = perf_counter()
@@ -152,31 +124,28 @@ def run_query(index: rs.Index, params: dict[str, str]) -> dict:
         mode=mode,
         fuzzy=fuzzy,
         cursor=params.get("cursor"),
-        facets=["category"],
+        facets=["author"],
         filters=filters,
     )
     elapsed = round((perf_counter() - start) * 1000, 2)
     # Keep alternatives and their counts current when the query changes
-    # while a category is selected.
-    categories = page.facets["category"]
-    if category:
-        categories = index.search_page(
-            q, limit=1, mode=mode, fuzzy=fuzzy, facets=["category"]
-        ).facets["category"]
-        categories.setdefault(category, 0)
+    # while an author is selected.
+    authors = page.facets["author"]
+    if author:
+        authors = index.search_page(
+            q, limit=1, mode=mode, fuzzy=fuzzy, facets=["author"]
+        ).facets["author"]
+        authors.setdefault(author, 0)
     hits = []
     for hit in page.hits:
-        _, _, body = DOCUMENTS[int(hit.id)]
-        matched = next(
-            (m.text for m in hit.matches if m.field == "title"),
-            hit.matches[0].text if hit.matches else "",
-        )
+        writer, title, body = DOCUMENTS[int(hit.id)]
+        matched = hit.matches[0].text if hit.matches else ""
         hits.append(
             {
                 "id": hit.id,
-                "title": hit.title,
+                "title": title,
                 "body": body,
-                "category": hit.metadata["category"],
+                "author": writer,
                 "score": hit.score,
                 "matches": [asdict(m) for m in hit.matches],
                 "term": matched,
@@ -190,7 +159,7 @@ def run_query(index: rs.Index, params: dict[str, str]) -> dict:
         "total": page.total,
         "hits": hits,
         "ms": elapsed,
-        "facets": categories,
+        "facets": authors,
         "cursor": page.next_cursor,
         "suggestions": index.suggest(q, limit=4, filters=filters) if q else [],
     }

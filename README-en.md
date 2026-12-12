@@ -104,7 +104,7 @@ Roughsearch requires Python 3.11+. To build the `develop` branch from this check
 uv run --locked --no-dev python
 ```
 
-The [playground](demo/README.md) searches the text in the editor and 100 sample documents with one query. Select [青](docs/token-search.png) to see two matches in Kenji Miyazawa’s *ポラーノの広場* and five ranked documents below. Stronger matches appear darker. Paste your own text or open a result in the editor to compare Sudachi modes A, B and C or color words by part of speech.
+The [playground](demo/README.md) searches the text in the editor and 100 passages from ten Japanese works of fiction in Aozora Bunko with one query. Select [青](docs/token-search.png) to see two matches in Kenji Miyazawa’s *ポラーノの広場* and ten ranked passages below. Filter by author or follow a work’s title to its source. Stronger matches appear darker. Paste your own text or open a result in the editor to compare Sudachi modes A, B and C or color words by part of speech.
 
 The WebAssembly build runs the tokenizer and direct matcher in a browser worker. The local Python version uses the same tokenizer and a Tantivy index. Run it with `uv run --locked --no-dev python demo/server.py` and open [http://127.0.0.1:8765](http://127.0.0.1:8765).
 

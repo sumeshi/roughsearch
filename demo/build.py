@@ -123,8 +123,7 @@ def document_examples(documents: list, query: str) -> list:
 
     matcher = rs.compile(query)
     results = []
-    for i, (_, title, body) in enumerate(documents):
-        text = title + "\n" + body
+    for i, (_, _, text) in enumerate(documents):
         score = matcher.score(text)
         if score:
             matches = matcher.matches(text)
@@ -142,10 +141,11 @@ def document_examples(documents: list, query: str) -> list:
 
 
 def build_site() -> None:
-    from server import runtime
+    from server import analyze, runtime
 
     data = runtime()
     data["dictionary"] = dictionary_files()
+    data["passageTokens"] = [analyze(body) for _, _, body in data["documents"]]
     data["documentExamples"] = {
         query: document_examples(data["documents"], query) for query in data["queries"]
     }
@@ -169,9 +169,20 @@ def build_site() -> None:
 
 
 def write_licenses() -> None:
+    from server import BOOKS
+
     lines = [
         "Roughsearch browser demo",
         (ROOT / "LICENSE").read_text(),
+        "小説の抜粋（青空文庫）",
+        "日本で著作権の保護期間が満了した作品から各 10 か所を抜粋し、ルビ、注記と行頭の字下げを除きました。",
+        "書誌情報は青空文庫の作家別作品一覧と各作品ファイルから抜粋・整形しました。\n"
+        "https://www.aozora.gr.jp/guide/kijyunn.html\n"
+        "CC BY 4.0 https://creativecommons.org/licenses/by/4.0/",
+        *(
+            "\n".join([f"{book['author']}『{title}』", book["url"], *book["credits"]])
+            for title, book in BOOKS.items()
+        ),
         "Sudachi.rs 0.6.11 and SudachiDict Core 20260116, Works Applications Co., Ltd.",
         "The browser build uses only bundled plugins and enables 32-bit hashing.",
         "https://github.com/WorksApplications/sudachi.rs",

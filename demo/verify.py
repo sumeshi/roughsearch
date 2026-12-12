@@ -80,15 +80,20 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
     opacity = "els => els.map(t => Number(getComputedStyle(t).opacity))"
     page.locator("#examples button", has_text="青").click()
     expect(count).to_have_text("2 件")
-    expect(total).to_have_text("5")
-    expect(page.locator("#doc-count")).to_have_text("5 件")
+    expect(total).to_have_text("10")
+    expect(page.locator("#doc-count")).to_have_text("10 件")
     expect(hits).to_have_count(5)
     expect(page.locator("#search")).to_be_visible()
     expect(rows).to_be_visible()
-    page.select_option("#category", "文学")
-    expect(total).to_have_text("2")
-    expect(hits).to_have_count(2)
-    assert all(t in example for t in hits.locator(".excerpt").all_text_contents())
+    page.select_option("#author", "宮沢賢治")
+    expect(total).to_have_text("3")
+    expect(hits).to_have_count(3)
+    assert all(
+        t == "ポラーノの広場" for t in hits.locator("strong").all_text_contents()
+    )
+    expect(page.locator("#hit-source")).to_have_attribute(
+        "href", "https://www.aozora.gr.jp/cards/000081/card1935.html"
+    )
     assert matches.all_text_contents() == ["青", "青い"]
     exact, prefix = matches.evaluate_all(opacity)
     assert exact == 1 and exact > prefix > tokens.first.evaluate_all(opacity)[0] > 0
@@ -100,25 +105,33 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
     page.press("#query", "Shift+Enter")
     expect(rows.locator(".selected-match")).to_have_text("青い")
     page.fill("#query", "モリ")
-    expect(total).to_have_text("1")
+    expect(total).to_have_text("2")
     assert matches.all_text_contents() == ["森", "モリーオ"]
     reading, other_prefix = matches.evaluate_all(opacity)
     assert reading < other_prefix == prefix
     page.press("#query", "Escape")
     assert set(tokens.evaluate_all(opacity)) == {1}
     expect(total).to_have_text("100")
-    page.locator("#examples button", has_text="佐藤").click()
+    page.locator("#examples button", has_text="れもん").click()
     expect(total).to_have_text("3")
     expect(count).to_have_text("0 件")
-    expect(hits.locator("mark")).to_have_text(["佐藤", "砂糖", "砂糖"])
-    page.select_option("#presets", label="日英混在")
-    page.fill("#query", "にんしょう")
-    expect(matches).to_have_text("認証")
-    expect(total).to_have_text("12")
+    expect(hits.first.locator("strong")).to_have_text("檸檬")
+    expect(hits.first.locator("mark").first).to_have_text("檸檬")
+    passage = hits.first.locator(".excerpt").inner_text()
+    page.locator("#open-document").click()
+    expect(page.locator("#sentence")).to_have_value(passage)
+    expect(page.locator("#source")).to_have_attribute(
+        "href", "https://www.aozora.gr.jp/cards/000074/card424.html"
+    )
+    expect(matches.first).to_have_text("檸檬")
+    page.locator("#restore").click()
+    expect(page.locator("#sentence")).to_have_value(example)
+    page.fill("#query", "花")
+    expect(total).to_have_text("11")
     page.locator("#next").click()
-    expect(page.locator("#range")).to_have_text("6–10 / 12")
+    expect(page.locator("#range")).to_have_text("6–10 / 11")
     page.locator("#next").click()
-    expect(page.locator("#range")).to_have_text("11–12 / 12")
+    expect(page.locator("#range")).to_have_text("11–11 / 11")
     expect(page.locator("#next")).to_be_disabled()
     page.press("#query", "Escape")
     expect(total).to_have_text("100")
@@ -192,52 +205,43 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
     page.fill("#sentence", "すもももももももものうち")
     expect(tokens.first).to_have_text("すもも")
 
-    original = "🍣 認証トークンを更新"
+    original = "🍣 猫の町を歩く"
     page.fill("#sentence", original)
-    page.fill("#query", "認証 トークン")
-    expect(total).to_have_text("2")
-    expect(matches).to_have_text(["認証", "トークン"])
+    page.fill("#query", "猫 町")
+    expect(total).to_have_text("3")
+    expect(matches).to_have_text(["猫", "町"])
     hits.last.click()
-    chosen = hits.last
-    preview = (
-        chosen.locator("strong").inner_text()
-        + "\n"
-        + chosen.locator(".excerpt").inner_text()
-    )
+    preview = hits.last.locator(".excerpt").inner_text()
     page.locator("#open-document").click()
     expect(page.locator("#sentence")).to_have_value(preview)
-    expect(rows).to_contain_text("有効期限")
+    expect(rows).to_have_text(preview)
     page.locator("#restore").click()
     expect(page.locator("#sentence")).to_have_value(original)
-    expect(page.locator("#query")).to_have_value("認証 トークン")
-    expect(matches).to_have_text(["認証", "トークン"])
+    expect(page.locator("#query")).to_have_value("猫 町")
+    expect(matches).to_have_text(["猫", "町"])
 
-    page.fill("#sentence", "Python SDK")
-    page.fill("#query", "pyhton")
+    page.fill("#sentence", "レモンを一つ買った。")
+    page.fill("#query", "レモソ")
     expect(count).to_have_text("0 件")
     expect(total).to_have_text("0")
     page.locator(".check").click()
-    expect(matches).to_have_text("Python")
-    expect(total).to_have_text("5")
+    expect(matches).to_have_text("レモン")
+    expect(total).to_have_text("3")
     page.select_option("#mode", "phrase")
     expect(page.locator("#fuzzy")).to_be_disabled()
     expect(count).to_have_text("0 件")
     expect(total).to_have_text("0")
     page.select_option("#mode", "prefix")
     for q, term in [
-        ("さとうたろう", "佐藤太郎"),
-        ("にんsh", "認証"),
-        ("tokyo", "東京"),
+        ("ぶどう", "葡萄"),
+        ("ねk", "猫"),
+        ("remon", "檸檬"),
     ]:
         page.fill("#query", q)
         expect(page.locator("#search")).not_to_have_attribute("aria-busy", "true")
         hit = page.locator(".hit").first
         expect(hit).to_contain_text(term)
-        text = (
-            hit.locator("strong").inner_text()
-            + "\n"
-            + hit.locator(".excerpt").inner_text()
-        )
+        text = hit.locator(".excerpt").inner_text()
         assert (
             abs(float(hit.locator(".score").inner_text()) - rs.score(q, text)) < 0.006
         )

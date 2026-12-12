@@ -7,6 +7,7 @@ let runtime,
   ready,
   counter = 0;
 const jobs = new Map();
+const passages = new Map();
 const packed = document.getElementById("packed-runtime");
 const sentence = $("#sentence"),
   rows = $("#rows"),
@@ -79,6 +80,7 @@ function startWorker() {
         else job.resolve(data.result);
       }
     };
+    const assets = { dictionary: runtime.dictionary, documents: runtime.documents };
     let bundle;
     if (packed) {
       bundle = {
@@ -87,13 +89,14 @@ function startWorker() {
       };
       bundle.wasm.then(
         (wasm) =>
-          worker.postMessage({ kind: "load", runtime, packed: { wasm, parts: bundle.parts } }, [
-            wasm,
-          ]),
+          worker.postMessage(
+            { kind: "load", runtime: assets, packed: { wasm, parts: bundle.parts } },
+            [wasm],
+          ),
         reject,
       );
     } else {
-      worker.postMessage({ kind: "load", runtime });
+      worker.postMessage({ kind: "load", runtime: assets });
     }
   }).catch((error) => {
     console.error(error);
@@ -372,8 +375,14 @@ function refreshFind() {
   finding = { key, text, controller: new AbortController(), status: "検索中…", active: -1 };
   if (!current[split].length) return setRanges([]);
   const example = runtime.examples.find((e) => e.text === text);
-  if (example && isDefaultQuery(options) && Object.hasOwn(example.matches, options.q)) {
-    return setRanges(example.matches[options.q]);
+  if (isDefaultQuery(options) && runtime.queries.includes(options.q)) {
+    if (example) return setRanges(example.matches[options.q]);
+    const passage = passages.get(text);
+    if (passage && runtime.documentExamples) {
+      const hit = runtime.documentExamples[options.q].find(([id]) => id === passage.id);
+      const reasons = hit?.[2] ?? [];
+      return setRanges(reasons.map(([, kind, , , start, end, score]) => [kind, start, end, score]));
+    }
   }
   paintMatches();
   const { signal } = finding.controller;
@@ -460,7 +469,10 @@ function analyze() {
   const text = sentence.value;
   const length = Array.from(text).length;
   $("#length").value = length.toLocaleString("ja-JP");
-  $("#source").hidden = savedText !== undefined || text !== runtime.examples[0].text;
+  const passage = passages.get(text);
+  const title = text === runtime.examples[0].text ? runtime.examples[0].label : passage?.title;
+  $("#source").hidden = !title;
+  if (title) bookLink($("#source"), title);
   $("#erase").disabled = $("#copy-input").disabled = !length;
   const example = runtime.examples.find((e) => e.text === text);
   if (length > runtime.maxCharacters) {
@@ -475,8 +487,9 @@ function analyze() {
     );
     return;
   }
-  if (!text.trim() || example) {
-    current = example ? example.tokens.map((line) => line.map(annotate)) : [[], [], []];
+  const tokens = example?.tokens ?? passage?.tokens;
+  if (!text.trim() || tokens) {
+    current = tokens ? tokens.map((line) => line.map(annotate)) : [[], [], []];
     draw();
     return;
   }
@@ -520,12 +533,15 @@ function showText(text) {
 
 function openDocument(hit) {
   savedText ??= sentence.value;
-  showText(hit.title + "\n" + hit.body);
+  showText(hit.body);
 }
 
 async function boot() {
   runtime = packed ? JSON.parse(packed.textContent) : await (await fetch("runtime.json")).json();
   $("#version").textContent = "v" + runtime.version;
+  runtime.documents.forEach(([, title, body], id) => {
+    passages.set(body, { id, title, tokens: runtime.passageTokens?.[id] });
+  });
   initSearch();
   sentence.value = runtime.examples[0].text;
   const presets = $("#presets");
