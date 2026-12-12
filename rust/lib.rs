@@ -53,6 +53,7 @@ struct Fields {
     body_sequence: Field,
     metadata: Field,
     suggestions: Field,
+    tokens: Field,
 }
 
 impl Fields {
@@ -86,6 +87,7 @@ impl Fields {
             body_sequence: schema.add_text_field("body_sequence", positions),
             metadata: schema.add_text_field("metadata", STRING | STORED | FAST),
             suggestions: schema.add_text_field("suggestions", STRING),
+            tokens: schema.add_bytes_field("tokens", STORED),
         };
         (fields, schema.build())
     }
@@ -175,6 +177,7 @@ impl NativeIndex {
             }
             doc.add_text(f.metadata, value);
         }
+        let mut tokens = Vec::with_capacity(3);
         for (text, terms, sequence, surface) in [
             (&title, f.title_terms, f.title_sequence, f.title_surface),
             (&body, f.body_terms, f.body_sequence, f.body_surface),
@@ -187,12 +190,57 @@ impl NativeIndex {
                     doc.add_text(f.suggestions, format!("{key}\0{display}"));
                 }
             })?;
+            tokens.push(indexed.tokens);
             doc.add_text(terms, indexed.terms);
             doc.add_text(sequence, indexed.sequence);
             doc.add_text(surface, indexed.surface.join(" "));
         }
+        doc.add_bytes(
+            f.tokens,
+            &serde_json::to_vec(&tokens).map_err(runtime_error)?,
+        );
         writer.delete_term(id_term);
         writer.add_document(doc).map_err(runtime_error)?;
+        Ok(())
+    }
+
+    /// The stored token stream is part of the same commit as the document.
+    /// Share its boundaries and readings across snippets, explanations and counts.
+    fn visit_matches(
+        &self,
+        doc: &TantivyDocument,
+        highlights: &Highlights,
+        mut visit: impl FnMut(&'static str, &str, Vec<highlight::Match>, &[analyzer::Word]),
+    ) -> PyResult<()> {
+        let bytes = doc
+            .get_first(self.fields.tokens)
+            .and_then(|v| v.as_bytes())
+            .ok_or_else(|| runtime_error("missing stored tokens"))?;
+        let [title_tokens, body_tokens, tag_tokens]: [Vec<analyzer::StoredToken>; 3] =
+            serde_json::from_slice(bytes).map_err(runtime_error)?;
+        let (title, body, tags) = self.fields.stored(doc)?;
+        let sequence = highlights.needs_sequence();
+        let title_tokens = analyzer::Tokens::restore(title, title_tokens, sequence);
+        let body_tokens = analyzer::Tokens::restore(body, body_tokens, sequence);
+        // Tags contribute keywords to counts, but their positions are only
+        // searchable by fuzzy queries. A phrase cannot bridge separate tags.
+        let tag_tokens = analyzer::Tokens::restore(tags, tag_tokens, highlights.fuzzy);
+        for (name, text, field, other) in [
+            ("body", body, &body_tokens, [&title_tokens, &tag_tokens]),
+            ("title", title, &title_tokens, [&body_tokens, &tag_tokens]),
+            ("tags", tags, &tag_tokens, [&title_tokens, &body_tokens]),
+        ] {
+            if text.is_empty() {
+                continue;
+            }
+            let found = highlights.evaluate_tokens(text, field, &other, false);
+            visit(
+                name,
+                text,
+                found.matches,
+                &field.words[..field.keyword_count],
+            );
+        }
         Ok(())
     }
 
@@ -204,23 +252,15 @@ impl NativeIndex {
         highlights: &Highlights,
     ) -> PyResult<Hit> {
         let doc: TantivyDocument = searcher.doc(address).map_err(runtime_error)?;
-        let (title, body, tags) = self.fields.stored(&doc)?;
+        let (title, _, tags) = self.fields.stored(&doc)?;
         let mut snippet = None;
         let mut reasons = Vec::new();
-        for (name, text, other) in [
-            ("body", body, [title, tags]),
-            ("title", title, [body, tags]),
-            ("tags", tags, [title, body]),
-        ] {
-            if text.is_empty() {
-                continue;
-            }
-            let found = highlights.evaluate(&self.analyzer, text, &other, false)?;
+        self.visit_matches(&doc, highlights, |name, text, matches, _| {
             if snippet.is_none() {
-                snippet = highlight::snippet(text, &found.matches);
+                snippet = highlight::snippet(text, &matches);
             }
-            reasons.extend(highlight::reasons(name, text, found.matches));
-        }
+            reasons.extend(highlight::reasons(name, text, matches));
+        })?;
         let metadata = doc
             .get_all(self.fields.metadata)
             .filter_map(|v| v.as_str().map(String::from))

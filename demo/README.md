@@ -63,12 +63,12 @@
 
 ## ブラウザで試す
 
-[Browser playground](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml) のビルドが成功すると、GitHub Actions の実行画面から次の成果物を取得できます。ダウンロードには GitHub へのログインが必要です。
+[Browser playground](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml?query=branch%3Adevelop) のビルドが成功すると、GitHub Actions の実行画面から次の成果物を取得できます。ダウンロードには GitHub へのログインが必要です。
 
 - **roughsearch-offline** を展開して `roughsearch-playground.html` を開くと、Wasm と辞書を含む単一ファイルで試せます。約 95 MiB です。
 - **roughsearch-website** は静的サイト用です。展開したディレクトリをそのまま HTTP 配信できます。`.wasm` は `application/wasm`、`.bin` は `application/octet-stream` で配信します。サブディレクトリでも動きます。
 
-静的サイトでは、例文 5 件と小説の抜粋 100 件を事前に分割し、10 個の検索例の結果も用意しています。前方一致であいまい検索がオフなら、文書の一覧や検索例をすぐに試せます。自由入力や別の検索条件を使ったとき、または「Wasm を起動」を押したときに、Wasm 本体と圧縮した SudachiDict Core（初回約 69 MiB）を読み込みます。辞書は利用可能ならブラウザの Cache Storage に保存します。展開後の辞書は約 207 MiB です。メモリの少ない端末では起動できない場合があります。
+静的サイトでは、例文 5 件と小説の抜粋 100 件を事前に分割し、10 個の検索例とその途中までの文字列、`neko`、`remon`、`sora`、`mori` の各接頭辞も事前に計算しています。本文と検索欄では IME 変換を確定してから解析を始めます。前方一致であいまい検索がオフなら、文書の一覧や検索例をすぐに試せます。自由入力や別の検索条件を使ったとき、または「Wasm を起動」を押したときに、Wasm 本体と圧縮した SudachiDict Core（初回約 69 MiB）を読み込みます。辞書は利用可能ならブラウザの Cache Storage に保存します。展開後の辞書は約 207 MiB です。メモリの少ない端末では起動できない場合があります。
 
 ブラウザ版は Web Worker で Rust を実行します。入力した文章・検索語をサーバーに送信しません。WebAssembly、モジュール形式の Worker、`DecompressionStream("gzip")` を使えるブラウザが必要です。ブラウザがローカルファイルを制限している場合は HTTP 配信を使ってください。
 
@@ -130,4 +130,4 @@ Chromium または Google Chrome と、Playwright を使います。単一 HTML 
 uv run --locked --no-dev --with playwright python demo/verify.py
 ```
 
-テストは一時 HTTP サーバーを起動し、例文の表示、モードごとの分割、自由入力、スコアに応じた濃淡、一致箇所の移動、モバイル表示、検索とページ送りを確認します。静的サイトは辞書読み込み後、単一 HTML はページ読み込み後にブラウザをオフラインにして検証します。
+テストは一時 HTTP サーバーを起動し、IME 変換中の辞書読み込みの抑制、例文の表示、モードごとの分割、自由入力、スコアに応じた濃淡、一致箇所の移動、モバイル表示、検索とページ送りを確認します。静的サイトは辞書読み込み後、単一 HTML はページ読み込み後にブラウザをオフラインにして検証します。

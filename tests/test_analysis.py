@@ -142,3 +142,17 @@ def test_kana_user_entry_reading_overrides_default(tmp_path):
         assert index.analyzer.reading("りんご") == "アップル"
         assert index.search_ids("あっぷる") == [1]
         assert index.suggest("あっぷ") == ["りんご"]
+
+
+def test_automatic_dictionary_is_explicitly_overridable(monkeypatch):
+    from roughsearch import analysis
+
+    assert rs.Analyzer()._native is rs.Analyzer(dictionary="core")._native
+    monkeypatch.setattr(
+        analysis, "find_spec", lambda name: name == "sudachidict_small" or None
+    )
+    assert analysis._resolve("auto") == "small"
+    assert analysis._resolve("full") == "full"
+    monkeypatch.setattr(analysis, "find_spec", lambda _: None)
+    with pytest.raises(ImportError, match="roughsearch.*core"):
+        rs.Analyzer()

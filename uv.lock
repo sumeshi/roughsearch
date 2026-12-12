@@ -598,14 +598,17 @@ wheels = [
 
 [[package]]
 name = "roughsearch"
-version = "0.2.0a2"
+version = "0.2.0a3"
 source = { editable = "." }
+default-groups = ["dev", "dictionary"]
 dependencies = [
-    { name = "sudachidict-core" },
     { name = "sudachipy" },
 ]
 
 [package.optional-dependencies]
+core = [
+    { name = "sudachidict-core" },
+]
 duckdb = [
     { name = "anyio" },
     { name = "duckdb" },
@@ -633,6 +636,9 @@ dev = [
     { name = "roughsearch", extra = ["duckdb", "small"] },
     { name = "ruff" },
 ]
+dictionary = [
+    { name = "roughsearch", extra = ["core"] },
+]
 test = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -645,7 +651,7 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'duckdb'", specifier = ">=0.110" },
     { name = "httpx", marker = "extra == 'duckdb'", specifier = ">=0.27" },
     { name = "pydantic", marker = "extra == 'duckdb'", specifier = ">=2.0" },
-    { name = "sudachidict-core", url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20260116/sudachidict_core-20260116-py3-none-any.whl" },
+    { name = "sudachidict-core", marker = "extra == 'core'", url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20260116/sudachidict_core-20260116-py3-none-any.whl" },
     { name = "sudachidict-full", marker = "extra == 'duckdb'", url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20260116/sudachidict_full-20260116-py3-none-any.whl" },
     { name = "sudachidict-full", marker = "extra == 'full'", url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20260116/sudachidict_full-20260116-py3-none-any.whl" },
     { name = "sudachidict-small", marker = "extra == 'small'", url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20260116/sudachidict_small-20260116-py3-none-any.whl" },
@@ -653,7 +659,7 @@ requires-dist = [
     { name = "tqdm", marker = "extra == 'duckdb'", specifier = ">=4.66" },
     { name = "uvicorn", marker = "extra == 'duckdb'", specifier = ">=0.29" },
 ]
-provides-extras = ["small", "full", "duckdb"]
+provides-extras = ["core", "small", "full", "duckdb"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -665,6 +671,7 @@ dev = [
     { name = "roughsearch", extras = ["duckdb", "small"] },
     { name = "ruff", specifier = ">=0.4" },
 ]
+dictionary = [{ name = "roughsearch", extras = ["core"] }]
 test = [
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-asyncio", specifier = ">=0.23" },

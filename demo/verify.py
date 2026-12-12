@@ -135,6 +135,31 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
     expect(page.locator("#next")).to_be_disabled()
     page.press("#query", "Escape")
     expect(total).to_have_text("100")
+    # Pause long enough for ordinary debounce timers to fire. An IME syllable
+    # must not start the Wasm worker or a dictionary download in either input.
+    for selector, committed in [("#sentence", example), ("#query", "ねこ")]:
+        page.locator(selector).evaluate("""el => {
+          el.dispatchEvent(new CompositionEvent("compositionstart"));
+          el.value = "未確定の入力";
+          el.dispatchEvent(new InputEvent("input", {isComposing:true}));
+        }""")
+        page.wait_for_timeout(850)
+        assert not page.workers
+        page.locator(selector).evaluate(
+            """(el, text) => {
+          el.value = text;
+          el.dispatchEvent(new CompositionEvent("compositionend"));
+        }""",
+            committed,
+        )
+    expect(total).to_have_text("8")
+    for q in ("ね", "ne", "neko"):
+        page.fill("#query", q)
+        expect(page.locator("#search")).not_to_have_attribute("aria-busy", "true")
+    expect(total).to_have_text("8")
+    page.press("#query", "Escape")
+    expect(total).to_have_text("100")
+    assert not page.workers
     assert not any(".bin" in r or ".wasm" in r for r in requests)
     if standalone:
         assert [r for r in requests if r.startswith("http")] == [url]
@@ -193,6 +218,15 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
     expect(count).to_have_text("1 件")
     assert matches.all_text_contents() == ["認証", "トークン"]
     assert 0 < matches.first.evaluate_all(opacity)[0] < reading
+    page.fill("#sentence", "ログインAPIと認証と承認")
+    page.fill("#query", "ログインAPI")
+    expect(count).to_have_text("2 件")
+    expect(matches).to_have_text(["ログイン", "API"])
+    page.fill("#query", "認")
+    expect(count).to_have_text("2 件")
+    expect(matches).to_have_text(["認証", "承認"])
+    strong, weak = matches.evaluate_all(opacity)
+    assert strong > weak > 0
     page.locator("#clear").click()
     expect(page.locator("#weights")).to_be_hidden()
     assert set(tokens.evaluate_all(opacity)) == {1}

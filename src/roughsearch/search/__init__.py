@@ -19,7 +19,7 @@ def search(
     mode: SearchMode = "prefix",
     fuzzy: bool = False,
     variants: bool = True,
-    dictionary: Dictionary = "core",
+    dictionary: Dictionary = "auto",
     user_dict: PathArg | None = None,
 ) -> list[_T]:
     """Return the original strings or mappings, ranked by a temporary index."""

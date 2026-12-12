@@ -79,7 +79,13 @@ impl Part {
         self.alternatives = variants::lookups(raw, variants);
         // Sudachi can split a katakana reading (サトウ / タロウ). Keep
         // literal words, but only match its reading as a continuous run.
-        let split_reading = self.words.len() > 1 && raw.is_katakana();
+        let katakana = raw.is_katakana();
+        let split_reading = self.words.len() > 1 && katakana;
+        if katakana && (split_reading || self.words[0].reading.as_deref() != Some(raw)) {
+            // A single dictionary entry may have a reading that Sudachi splits
+            // into several words when typed, e.g. サーチ / キャット.
+            self.alternatives.push(format!("r:{raw}"));
+        }
         for word in &mut self.words {
             if split_reading || (!variants && word.kanji_surface) {
                 word.reading = None;
@@ -159,6 +165,43 @@ pub struct IndexedText {
     pub terms: String,
     pub sequence: String,
     pub surface: Vec<String>,
+    pub tokens: Vec<StoredToken>,
+}
+
+// Original byte offsets, normalized term, optional reading and keyword flag.
+// Persist all positions (including particles) so phrase and fuzzy searches
+// can recover the same spans without running Sudachi again.
+pub type StoredToken = (usize, usize, String, Option<String>, bool);
+
+#[derive(Default)]
+pub struct Tokens {
+    pub words: Vec<Word>,
+    pub sequence: Vec<(String, Range<usize>)>,
+    pub keyword_count: usize,
+}
+
+impl Tokens {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn restore(text: &str, tokens: Vec<StoredToken>, sequence: bool) -> Self {
+        let mut result = Self::default();
+        for (start, end, term, reading, keep) in tokens {
+            if sequence {
+                result.sequence.push((term.clone(), start..end));
+            }
+            if keep {
+                result.words.push(Word {
+                    span: start..end,
+                    term,
+                    reading,
+                    // Only query words need the script of the original input.
+                    kanji_surface: false,
+                });
+            }
+        }
+        result.keyword_count = result.words.len();
+        Analyzer::add_literals(text, &mut result.words);
+        result
+    }
 }
 
 /// Keep local polarity tied to its subject. A negative statement elsewhere
@@ -282,7 +325,7 @@ impl Analyzer {
         Ok(words)
     }
 
-    pub(crate) fn words(
+    fn words(
         &self,
         text: &str,
         mut sequence: Option<&mut IndexedText>,
@@ -299,6 +342,10 @@ impl Analyzer {
                 seq.surface.push(normalize(&text[t.span.clone()]));
             }
             if !t.keep || term.is_empty() {
+                if let Some(seq) = sequence.as_mut() {
+                    seq.tokens
+                        .push((t.span.start, t.span.end, term, None, false));
+                }
                 return;
             }
             let reading = if t.user_entry {
@@ -310,13 +357,23 @@ impl Analyzer {
             } else {
                 None
             };
+            let reading = reading.filter(|s| s.as_str().is_kana());
+            if let Some(seq) = sequence.as_mut() {
+                seq.tokens.push((
+                    t.span.start,
+                    t.span.end,
+                    term.clone(),
+                    reading.clone(),
+                    true,
+                ));
+            }
             words.push(Word {
                 kanji_surface: text[t.span.clone()]
                     .chars()
                     .any(|c| ('一'..='龯').contains(&c)),
                 span: t.span,
                 term,
-                reading: reading.filter(|s| s.as_str().is_kana()),
+                reading,
             });
         })?;
         Ok(words)
@@ -352,6 +409,11 @@ impl Analyzer {
         sequence: Option<&mut IndexedText>,
     ) -> AnalysisResult<Vec<Word>> {
         let mut words = self.words(text, sequence)?;
+        Self::add_literals(text, &mut words);
+        Ok(words)
+    }
+
+    fn add_literals(text: &str, words: &mut Vec<Word>) {
         // Preserve a standalone kana spelling even when Sudachi splits it
         // into particles (にんしょう → に / ん / しょう).
         let mut start = 0;
@@ -359,23 +421,23 @@ impl Analyzer {
         let mut extra = Vec::new();
         for chunk in text.split_inclusive(char::is_whitespace) {
             let literal = chunk.trim_end();
-            if literal.is_hiragana() {
+            let kana = literal.is_hiragana();
+            if kana || variants::mixed_ime(literal).is_some() {
                 while tokens.next_if(|w| w.span.start < start).is_some() {}
                 let span = start..start + literal.len();
                 let covered = tokens.peek().is_some_and(|w| w.span == span);
-                if !covered {
+                if !covered && (kana || tokens.peek().is_none_or(|w| w.span.start != start)) {
                     extra.push(Word {
                         kanji_surface: false,
                         span,
-                        term: literal.to_owned(),
-                        reading: Some(literal.to_katakana()),
+                        term: normalize(literal),
+                        reading: kana.then(|| literal.to_katakana()),
                     });
                 }
             }
             start += chunk.len();
         }
         words.extend(extra);
-        Ok(words)
     }
 
     pub fn index_text(
@@ -384,6 +446,7 @@ impl Analyzer {
         mut suggest: impl FnMut(&str, &str),
     ) -> AnalysisResult<IndexedText> {
         let mut indexed = IndexedText {
+            tokens: Vec::new(),
             sequence: String::with_capacity(text.len()),
             surface: Vec::new(),
             terms: String::with_capacity(text.len()),
@@ -429,7 +492,13 @@ impl Analyzer {
             let editing = prefix && input.peek().is_none() && !text.ends_with(char::is_whitespace);
             let mut words = self.words(part, None)?;
             let raw = normalize(part);
-            if variants::mixed_ime(&raw).is_some() {
+            // Preserve the literal tokens of ログインAPI. Only synthesize a
+            // whole word when the kana would disappear (にんsh → sh).
+            if variants::mixed_ime(&raw).is_some()
+                && words
+                    .iter()
+                    .all(|w| w.span.start > 0 && normalize(&part[w.span.clone()]).is_ascii())
+            {
                 words = vec![Word {
                     kanji_surface: false,
                     span: 0..part.len(),

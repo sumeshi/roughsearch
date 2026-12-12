@@ -105,3 +105,16 @@ def test_duplicates_matches_exhaustive_cosine_including_threshold_boundary():
 def test_duplicate_threshold(threshold):
     with pytest.raises(ValueError, match="threshold"):
         rs.duplicates([], threshold=threshold)
+
+
+def test_duplicates_uses_original_spelling_for_dictionary_lookup(tmp_path):
+    csv = tmp_path / "terms.csv"
+    csv.write_text("検索猫X,サーチキャット\nRoughSearch,ラフサーチ\n", encoding="utf-8")
+    names = ["（株）検索猫X", "サーチキャット", "RoughSearch", "ラフサーチ"]
+    pairs = rs.duplicates(names, user_dict=csv)
+    assert [(p.left_index, p.right_index, p.reason) for p in pairs] == [
+        (0, 1, "reading"),
+        (2, 3, "reading"),
+    ]
+    assert not rs.duplicates(["roughsearch", "ラフサーチ"], user_dict=csv)
+    assert rs.duplicates(["㈱検索猫X", "検索猫X㍿"])[0].reason == "company"

@@ -56,10 +56,10 @@ impl NativeMatcher {
     pub fn evaluate(&self, text: &str) -> AnalysisResult<Evaluation> {
         let mut result = self
             .positive
-            .evaluate(&self.analyzer, text, &[], self.require_all)?;
+            .evaluate(&self.analyzer, text, self.require_all)?;
         if result.score > 0.0 {
             for excluded in &self.negative {
-                if excluded.evaluate(&self.analyzer, text, &[], true)?.score > 0.0 {
+                if excluded.evaluate(&self.analyzer, text, true)?.score > 0.0 {
                     return Ok(Evaluation {
                         score: 0.0,
                         matches: vec![],

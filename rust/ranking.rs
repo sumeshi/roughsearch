@@ -99,7 +99,11 @@ impl Fields {
         };
         let mut alternatives: Vec<Clause> = vec![Box::new(main)];
         for key in &part.alternatives {
-            let tier = if key.starts_with("j:") { READING } else { 1.6 };
+            let tier = if key.starts_with("j:") || key.starts_with("r:") {
+                READING
+            } else {
+                1.6
+            };
             for (field, weight) in self.term_fields() {
                 let term = Term::from_field_text(field, key);
                 alternatives.push(exact(term.clone(), tier * weight, bm25_scale));
@@ -167,7 +171,11 @@ impl Fields {
 
     pub fn phrase(&self, terms: &[String]) -> Clause {
         let mut matches = Vec::new();
-        for (field, weight) in self.sequence_fields() {
+        // A phrase must be inside a single title or body, never across tags.
+        for (field, weight) in [
+            (self.title_sequence, self.weights.0),
+            (self.body_sequence, self.weights.1),
+        ] {
             let tokens: Vec<_> = terms
                 .iter()
                 .map(|s| Term::from_field_text(field, s))

@@ -41,6 +41,25 @@ jobs:
           uv pip install --no-deps dist/*.whl
           uv pip check
           uv run --no-sync python -m pytest -q
+      - name: Check the wheel with only SudachiDict Small
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          uv sync --locked --python 3.11 --no-default-groups --extra small --no-install-project
+          uv pip install --no-deps dist/*.whl
+          uv pip check
+          uv run --no-sync python - <<'PYTHON'
+          from importlib.util import find_spec
+          import roughsearch as rs
+
+          assert find_spec("sudachidict_core") is None
+          assert find_spec("sudachidict_full") is None
+          assert rs.match("ログインAPI", "ログインAPIの設定")
+          assert rs.reading("認証") == "ニンショウ"
+          with rs.Index() as index:
+              index.add(1, "ログインAPI")
+              assert index.search_ids("ログインAPI") == [1]
+          PYTHON
       - name: Build source distribution
         if: runner.os == 'Linux'
         run: uv build --sdist --out-dir dist

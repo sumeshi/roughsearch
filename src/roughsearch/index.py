@@ -164,7 +164,7 @@ class Index:
         path: PathArg | None = None,
         *,
         read_only: bool = False,
-        dictionary: Dictionary = "core",
+        dictionary: Dictionary = "auto",
         user_dict: PathArg | None = None,
         variants: bool = True,
         weights: Mapping[str, float] | None = None,

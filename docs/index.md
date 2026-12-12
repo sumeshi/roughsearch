@@ -84,9 +84,11 @@ assert match.kind == "reading" and match.score == 4.0
 assert matcher.highlight("A < B") == "A &lt; B"
 ```
 
-`rs.compile(query, *, mode="prefix", fuzzy=False, variants=True, dictionary="core", user_dict=None)` は検索語の解析結果を保持する `Matcher` を返します。`match(text)`、`score(text)`、`matches(text)`、`highlight(text)` を呼び出せます。単発なら `rs.match(query, text)`、`rs.score(query, text)`、`rs.highlight(query, text)` に同じ検索オプションを渡せます。
+`rs.compile(query, *, mode="prefix", fuzzy=False, variants=True, dictionary="auto", user_dict=None)` は検索語の解析結果を保持する `Matcher` を返します。`match(text)`、`score(text)`、`matches(text)`、`highlight(text)` を呼び出せます。単発なら `rs.match(query, text)`、`rs.score(query, text)`、`rs.highlight(query, text)` に同じ検索オプションを渡せます。
 
 これらは索引を作らずに1文字列を照合します。スコアは一致の種類、語数、語順・近さで決まります。頻度やフィールドの重みを使う `Index` とは尺度が異なります。`natural` では入力内の頻度順で最大32語を選びます。不一致のスコアは 0 です。`highlight` は一致しなかった場合も全文をエスケープします。
+
+同じ文書に強い一致と弱い一致が混在しても、それぞれの箇所が返ります。たとえば `rs.compile("認").matches("認証と承認")` は、前方一致の「認証」と部分一致の「認」を返します。同じ検索語で同じ箇所に重なる候補は最も強い一致を優先します。
 
 各 `Match.score` はその箇所の一致の種類で決まる点数です。単語一致は 16、前方一致は 8、読み一致は 4、読みの前方一致は 2 です。たとえば `rs.compile("青").matches("青、青い。")` では「青」は 16、「青い」は 8 になります。`Matcher.score(text)` は検索語ごとの最も強い一致や語の近さなどで決まるため、各箇所の点数を単純に足しても求められません。[デモの本文検索](token-search.png)ではこの点数でトークンの濃淡を変えています。
 
@@ -220,7 +222,7 @@ with rs.Index(weights={"title": 2, "tags": 1.5, "body": 1}) as index:
 
 `stats()` は有効な文書数、異なる単語の総数、セグメント数、Tantivy が報告するセグメントの使用バイト数を返します。語彙には読みや N-gram を含めません。単語辞書を走査するため、検索ごとの呼び出しは避けてください。
 
-**旧版からの切り替え**　0.2.0a2 で保存形式を変更しました。保存形式やシステム辞書の種類・版、ユーザー辞書の内容が異なると `ValueError` を返します。自動移行は行いません。元の文書から新しいディレクトリに再登録してください。DuckDB 版の `.duckdb` ファイルは [専用クライアント](duckdb-ja.md) で開きます。
+**旧版からの切り替え**　0.2.0a3 で文書ごとに正規化した語、読み、原文上の位置を保存する形式に変更しました。保存形式やシステム辞書の種類・版、ユーザー辞書の内容が異なると `ValueError` を返します。自動移行は行いません。元の文書から新しいディレクトリに再登録してください。DuckDB 版の `.duckdb` ファイルは [専用クライアント](duckdb-ja.md) で開きます。
 
 ## 検索モード
 
@@ -270,6 +272,8 @@ with rs.Index() as index:
     for q in ("にんsh", "ninnsyou", "にんしょうと", "ninshoutookun"):
         assert index.search_ids(q) == [1]
     assert index.suggest("さとうたろ") == ["佐藤太郎"]
+    index.add(5, "ログインAPIを使う")
+    assert index.search_ids("ログインAPI") == [5]
     assert index.search_ids("とうきょうとしぶやく") == [3]
     assert index.search_ids("tokyo") == [3]
     assert index.search_ids("パイソン えーぴーあい") == [4]
@@ -346,7 +350,7 @@ with Index() as index:
 
 `suggest(prefix, limit=10, *, filters=None)` は、表記、かな、ローマ字のいずれかで始まる語の原文表記を、該当する文書数の多い順に返します。通常の単語候補を優先し、見つからない場合は連続した読みと表記ゆれの候補を返します。削除した文書や絞り込み条件から外れた文書は集計しません。
 
-`cooccurrences(query, limit=10, *, mode="prefix", filters=None, fuzzy=False)` は、検索条件に合う全文書を解析して、検索語と一緒に現れる語を `(正規化した語, 文書数)` のリストで返します。検索に一致した箇所は除き、タイトル・本文・タグで同じ語が繰り返されても1文書につき1回だけ数えます。文書数の降順、同数なら語の昇順に並べます。`limit` は返す語の数を指定します。
+`cooccurrences(query, limit=10, *, mode="prefix", filters=None, fuzzy=False)` は、検索条件に合う全文書の保存済みトークンを使って、検索語と一緒に現れる語を `(正規化した語, 文書数)` のリストで返します。検索に一致した箇所は除き、タイトル・本文・タグで同じ語が繰り返されても1文書につき1回だけ数えます。文書数の降順、同数なら語の昇順に並べます。`limit` は返す語の数を指定します。
 
 `similar(document_id, limit=10, *, offset=0, filters=None)` はタイトルを2回、本文とタグを各1回数えて重要語を選び、共通の語や読みを持つ文書を検索します。元の文書は除外します。存在しない ID は `KeyError` になります。`filters` は返す文書に適用します。
 
@@ -379,11 +383,13 @@ with Index() as index:
 
 | `dictionary` | インストール時の指定 | 用途 |
 |---|---|---|
-| `"core"` | 標準 | 日常語、一般的な複合語 |
+| `"core"` | `roughsearch[core]` | 日常語、一般的な複合語 |
 | `"small"` | `roughsearch[small]` | メモリ使用量を抑える。複合語が短く分かれることがある |
 | `"full"` | `roughsearch[full]` | より多くの固有名詞、複合語 |
 
-追加オプションは Core に別の辞書を追加します。使用する辞書は明示的に指定してください。ソースから試す場合は `uv run --locked --no-dev --extra full python` などで起動できます。
+辞書はそれぞれ独立したオプションです。`dictionary="auto"`（既定）はインストール済みの辞書を Core、Small、Full の順に探します。別の環境で保存した索引を開くときは、作成時の辞書とバージョンをそろえ、必要に応じて `Index(path, dictionary="small")` のように指定してください。
+
+ソースから `uv run --locked --no-dev python` で起動すると Core を使えます。Small だけを試す場合は `uv run --locked --no-default-groups --extra small python` とします。
 
 ユーザー辞書には UTF-8 のヘッダーなし CSV を使えます。1行に表記とかなの読みを指定します。3列目に正規化形も指定できます。表記と正規化形には空白を含められません。表記は大文字・小文字も含めて原文と照合し、同じ位置から始まる候補は最長のものを固有名詞として扱います。
 
@@ -398,6 +404,7 @@ with TemporaryDirectory() as directory:
     with Index(user_dict=path) as index:
         index.add(1, "検索猫Xを使う")
         assert index.search_ids("さーちきゃ") == [1]
+        assert index.search_ids("サーチキャット") == [1]
 ```
 
 Sudachi の `ubuild` で同じシステム辞書を使って作成した `.dic` ファイルにも対応します。英数字の識別子を含む独自の語は、識別子の切り出しより先に適用される CSV を使うと一語として扱えます。

@@ -6,7 +6,17 @@
 
 Roughsearch is a Python library for searching Japanese and English text in the same index. A Rust extension runs Tantivy and Sudachi.rs in the Python process.
 
-[Browser demo](demo/README.md) · [Token visualization](docs/tokens.png) · [Search results](docs/playground.png)
+[Browser builds](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml?query=branch%3Adevelop) · [Demo instructions](demo/README.md) · [Token visualization](docs/tokens.png) · [Search results](docs/playground.png)
+
+## Install a development wheel
+
+Sign in to GitHub and download the `packages-*` artifact for your OS from a successful [wheel build](https://github.com/sumeshi/roughsearch/actions/workflows/publish-binary-pypi.yaml?query=branch%3Adevelop). Unzip it and run the following command there with Python 3.11 or later. The wheel includes the native extension.
+
+```sh
+python -m pip install --find-links=. --only-binary=roughsearch "roughsearch[core]==0.2.0a3"
+```
+
+Use `[small]` for a smaller dictionary or `[full]` for more proper names. Each extra installs only the selected dictionary. Omit the extra if you already have a supported Sudachi dictionary.
 
 ## Match one string at a time
 
@@ -15,6 +25,8 @@ import roughsearch as rs
 
 text = "OAuth2の認証について"
 assert rs.match("にんしょう", text)
+assert rs.match("ログインAPI", "ログインAPIの設定")
+assert rs.highlight("認", "認証と承認") == "<mark>認証</mark>と承<mark>認</mark>"
 assert rs.highlight("ninshou", text) == "OAuth2の<mark>認証</mark>について"
 
 matcher = rs.compile("さとうたろう")
@@ -135,11 +147,13 @@ Roughsearch requires Python 3.11+. To build the `develop` branch from this check
 uv run --locked --no-dev python
 ```
 
+Download `roughsearch-offline` from a successful [browser build](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml?query=branch%3Adevelop) and open the extracted `roughsearch-playground.html`.
+
 The [playground](demo/README.md) searches the text in the editor and 100 passages from ten Japanese works of fiction in Aozora Bunko with one query. Select [青](docs/token-search.png) to see two matches in Kenji Miyazawa’s *ポラーノの広場* and ten ranked passages below. Filter by author or follow a work’s title to its source. Stronger matches appear darker. Paste your own text or open a result in the editor to compare Sudachi modes A, B and C or color words by part of speech.
 
 The WebAssembly build runs the tokenizer and direct matcher in a browser worker. The local Python version uses the same tokenizer and a Tantivy index. Run it with `uv run --locked --no-dev python demo/server.py` and open [http://127.0.0.1:8765](http://127.0.0.1:8765).
 
-The default dictionary is SudachiDict Core. Install the `small` or `full` extra and pass `dictionary="small"` or `dictionary="full"` to select another dictionary. A CSV file or compiled Sudachi user dictionary can be supplied with `user_dict=`. The storage format changed in 0.2.0a2. Rebuild older indexes from their source documents in a new directory.
+By default, Roughsearch selects the first installed dictionary in the order Core, Small, Full. Pass `dictionary="small"`, `"core"` or `"full"` to select one explicitly. A CSV file or compiled Sudachi user dictionary can be supplied with `user_dict=`. Version 0.2.0a3 stores tokens and offsets for highlighting and co-occurrence counts. Rebuild older indexes from their source documents in a new directory.
 
 See the [Python API guide (Japanese)](docs/index.md) for ranking, filters, bulk writes and concurrent readers. The [DuckDB client, CLI and HTTP API](docs/duckdb.md) are available with the `duckdb` extra.
 

@@ -1,7 +1,7 @@
 use crate::AnalysisResult;
 use std::ops::Range;
 
-use crate::analyzer::{Part, grams};
+use crate::analyzer::{Part, Tokens, grams};
 use crate::morphology::Analyzer;
 
 pub struct Evaluation {
@@ -93,21 +93,64 @@ fn one_edit(a: &str, b: &str) -> bool {
     }
 }
 
+// Keep the strongest match at a location. A short gram inside an already
+// matched word should not produce an extra highlight or another score.
+fn distinct_spans(matches: &mut Vec<Match>, start: usize) {
+    let part = &mut matches[start..];
+    part.sort_unstable_by(|a, b| {
+        a.span
+            .start
+            .cmp(&b.span.start)
+            .then_with(|| tier(b.kind).total_cmp(&tier(a.kind)))
+            .then(a.span.end.cmp(&b.span.end))
+    });
+    let mut kept = 0;
+    let mut end = 0;
+    for i in 0..part.len() {
+        if kept > 0
+            && (part[i].span.start == part[kept - 1].span.start
+                || (part[i].kind == "partial" && part[i].span.end <= end))
+        {
+            continue;
+        }
+        end = end.max(part[i].span.end);
+        part.swap(i, kept);
+        kept += 1;
+    }
+    matches.truncate(start + kept);
+}
+
 impl Highlights {
+    pub fn needs_sequence(&self) -> bool {
+        self.fuzzy || !self.phrase.is_empty()
+    }
+
     pub fn evaluate(
         &self,
         analyzer: &Analyzer,
         text: &str,
-        other: &[&str],
         require_all: bool,
     ) -> AnalysisResult<Evaluation> {
+        let mut tokens = Tokens::default();
+        if self.needs_sequence() {
+            tokens.sequence = analyzer.sequence(text)?;
+        }
+        if self.phrase.is_empty() {
+            tokens.words = analyzer.indexed_words(text, None)?;
+        }
+        Ok(self.evaluate_tokens(text, &tokens, &[], require_all))
+    }
+
+    pub fn evaluate_tokens(
+        &self,
+        text: &str,
+        tokens: &Tokens,
+        other: &[&Tokens],
+        require_all: bool,
+    ) -> Evaluation {
         let mut score = 0.0;
         let mut matches = Vec::new();
-        let seq = if self.fuzzy || !self.phrase.is_empty() {
-            analyzer.sequence(text)?
-        } else {
-            Vec::new()
-        };
+        let seq = &tokens.sequence;
         if !self.phrase.is_empty() {
             for window in seq.windows(self.phrase.len()) {
                 if window.iter().map(|(term, _)| term).eq(&self.phrase) {
@@ -118,13 +161,12 @@ impl Highlights {
                     });
                 }
             }
-            return Ok(Evaluation {
+            return Evaluation {
                 score: best(&matches),
                 matches,
-            });
+            };
         }
-        let words = analyzer.indexed_words(text, None)?;
-        let mut other_words = None;
+        let words = &tokens.words;
         let mut fallback = None;
         for (part, synonym) in &self.parts {
             let start = matches.len();
@@ -132,7 +174,7 @@ impl Highlights {
             let mut part_score = 0.0;
             for (i, input) in part.words.iter().enumerate() {
                 let before = matches.len();
-                for word in &words {
+                for word in words {
                     if let Some(kind) = part.match_kind(i, word) {
                         matches.push(Match {
                             span: word.span.clone(),
@@ -141,8 +183,8 @@ impl Highlights {
                         });
                     }
                 }
-                if before == matches.len() && self.fuzzy && !synonym && input.fuzzy_allowed() {
-                    for (term, span) in &seq {
+                if self.fuzzy && !synonym && input.fuzzy_allowed() {
+                    for (term, span) in seq {
                         if one_edit(&input.term, term) {
                             matches.push(Match {
                                 span: span.clone(),
@@ -155,12 +197,9 @@ impl Highlights {
                 if before == matches.len() && *synonym && part.words.len() > 1 {
                     // An alias like "personal computer" must match in its entirety,
                     // even when title and body supply different words.
-                    if other_words.is_none() {
-                        other_words = Some(analyzer.indexed_words(&other.join(" "), None)?);
-                    }
-                    if other_words
+                    if other
                         .iter()
-                        .flatten()
+                        .flat_map(|field| &field.words)
                         .any(|w| part.match_kind(i, w).is_some())
                     {
                         continue;
@@ -171,26 +210,29 @@ impl Highlights {
                 complete &= matches.len() > before;
                 part_score += best(&matches[before..]);
             }
-            if !complete && !part.alternatives.is_empty() {
+            // Look for secondary occurrences even when a stronger match was
+            // found elsewhere. A whole-part alternative replaces an incomplete
+            // group, but never adds points to a complete one.
+            let primary_end = matches.len();
+            if !part.alternatives.is_empty() {
                 let keys = fallback.get_or_insert_with(|| {
                     let mut v = Vec::new();
-                    crate::variants::alternatives(&words, |key, span| v.push((key, span)));
+                    crate::variants::alternatives(words, |key, span| v.push((key, span)));
+                    for word in words {
+                        if let Some(reading) = &word.reading {
+                            v.push((format!("r:{reading}"), word.span.clone()));
+                        }
+                    }
                     v
                 });
-                let mut last = None;
                 for (key, span) in keys.iter() {
-                    if last == Some(span.start) {
-                        continue;
-                    }
                     for input in &part.alternatives {
                         let exact = key == input;
                         if !exact && !(part.editing && key.starts_with(input)) {
                             continue;
                         }
-                        if last.is_none() {
-                            matches.truncate(start);
-                        }
-                        let kind = match (key.starts_with("j:"), exact) {
+                        let reading = key.starts_with("j:") || key.starts_with("r:");
+                        let kind = match (reading, exact) {
                             (true, true) => "reading",
                             (true, false) => "reading_prefix",
                             (false, true) => "variant",
@@ -201,46 +243,58 @@ impl Highlights {
                             term: input[2..].into(),
                             kind,
                         });
-                        last = Some(span.start);
                         break;
                     }
                 }
-                if last.is_some() {
-                    complete = true;
-                    part_score = best(&matches[start..]);
-                }
             }
-            // A gram may span a word boundary (証ト in 認証トークン).
-            if !complete && let Some(gram) = &part.gram {
-                let mut first = true;
-                grams(text, |s, range| {
-                    if s == gram {
-                        if first {
-                            matches.truncate(start);
-                            first = false;
+            if let Some(gram) = &part.gram {
+                let mut add = |span| {
+                    matches.push(Match {
+                        span,
+                        term: gram.clone(),
+                        kind: "partial",
+                    })
+                };
+                // Search unchanged text directly; keep the original offsets
+                // for full-width characters and other length-changing folds.
+                if unicode_normalization::is_nfkc_quick(text.chars())
+                    == unicode_normalization::IsNormalized::Yes
+                    && (!gram.chars().any(char::is_lowercase)
+                        || !text.chars().any(char::is_uppercase))
+                {
+                    for (i, _) in text.char_indices() {
+                        if text[i..].starts_with(gram) {
+                            add(i..i + gram.len());
                         }
-                        matches.push(Match {
-                            span: range,
-                            term: gram.clone(),
-                            kind: "partial",
-                        });
                     }
-                });
-                if !first {
-                    complete = true;
-                    part_score = tier("partial");
+                } else {
+                    grams(text, |s, span| {
+                        if s == gram {
+                            add(span);
+                        }
+                    });
                 }
             }
+            if matches.len() > primary_end {
+                let alternative_score = best(&matches[primary_end..]);
+                if !complete {
+                    matches.drain(start..primary_end);
+                    part_score = 0.0;
+                }
+                part_score = part_score.max(alternative_score);
+                complete = true;
+            }
+            distinct_spans(&mut matches, start);
             if require_all && !complete {
-                return Ok(Evaluation {
+                return Evaluation {
                     score: 0.0,
                     matches: Vec::new(),
-                });
+                };
             }
             score += part_score;
         }
         matches.sort_unstable_by_key(|m| m.span.start);
-        Ok(Evaluation { score, matches })
+        Evaluation { score, matches }
     }
 }
 

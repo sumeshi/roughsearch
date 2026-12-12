@@ -13,7 +13,7 @@ from roughsearch.text import _KANJI, _cosine, _counts, _katakana, normalize
 
 _T = TypeVar("_T")
 Reason = Literal["exact", "normalized", "company", "reading", "tokens"]
-_COMPANY = r"株式会社|有限会社|合同会社|\(株\)|\(有\)|\(同\)"
+_COMPANY = r"株式会社|有限会社|合同会社|[（(][株有同][）)]|[㈱㈲㍿]"
 _AFFIX = re.compile(rf"^(?:{_COMPANY})\s*|\s*(?:{_COMPANY})$")
 
 
@@ -73,12 +73,14 @@ def duplicates(
     postings: dict[str, list[int]] = defaultdict(list)
     found: list[Duplicate[_T]] = []
     for i, (item, raw) in enumerate(_keyed(items, key)):
-        normalized = normalize(raw).strip()
-        name = (
-            (_AFFIX.sub("", normalized) or normalized) if company_names else normalized
-        )
-        tokens = analyzer.analyze(name)
-        reading = _katakana(name, tokens) if readings else ""
+        # Match user dictionary surfaces before NFKC and case folding.
+        surface = raw.strip()
+        normalized = normalize(surface)
+        if company_names:
+            surface = _AFFIX.sub("", surface) or surface
+        name = normalize(surface)
+        tokens = analyzer.analyze(surface)
+        reading = normalize(_katakana(surface, tokens)) if readings else ""
         counts = _counts(tokens)
         features = _Features(raw, normalized, name, reading, counts)
         records.append((item, features))

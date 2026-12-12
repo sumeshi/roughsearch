@@ -140,3 +140,46 @@ def test_kanji_variants_and_opt_out():
         assert not index.suggest("齊藤")
         assert not rs.match("齊藤", "斎藤", variants=False)
         assert index.search_ids("さいとう") == [1]
+
+
+@pytest.mark.parametrize(
+    "term", ["ログインAPI", "テストAPI", "アクセスID", "カメラUSB", "ひらがなPython"]
+)
+@pytest.mark.parametrize("variants", [True, False])
+def test_mixed_kana_and_english_preserve_literal_terms(term, variants):
+    body = term + "の使い方"
+    with rs.Index(variants=variants) as index:
+        index.upsert_many([(1, body), (2, "APIの設定"), (3, "ログイン")])
+        for mode in ("prefix", "all"):
+            assert index.search_ids(term, mode=mode) == [1]
+            assert rs.rank(
+                term, [body, "APIの設定", "ログイン"], mode=mode, variants=variants
+            ) == [body]
+            assert (
+                index.search(term, mode=mode)[0].snippet
+                == f"<mark>{term}</mark>の使い方"
+            )
+        assert index.search_ids("使い方 -" + term) == []
+
+
+def test_mixed_ime_still_requires_kana_and_accepts_literal_input():
+    with rs.Index() as index:
+        index.upsert_many([(1, "認証"), (2, "shell"), (3, "にんsho")])
+        assert index.search_ids("にんsho") == [3, 1]
+        assert rs.match("にんsh", "認証")
+        assert not rs.match("にんsh", "shell")
+
+
+def test_single_dictionary_word_can_have_a_split_katakana_reading(tmp_path):
+    csv = tmp_path / "words.csv"
+    csv.write_text("検索猫X,サーチキャット\n", encoding="utf-8")
+    with rs.Index(user_dict=csv) as index:
+        index.add(1, "検索猫Xを使う")
+        for q in ["さーちきゃっと", "サーチキャット", "ｻｰﾁｷｬｯﾄ", "saachikyatto"]:
+            assert index.suggest(q) == ["検索猫X"]
+            for mode in ("prefix", "all"):
+                (hit,) = index.search(q, mode=mode)
+                assert hit.matches[0].text == "検索猫X"
+                assert hit.matches[0].kind == "reading"
+                assert rs.match(q, "検索猫X", mode=mode, user_dict=csv)
+        assert rs.match("リヨウ", "利用")

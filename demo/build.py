@@ -141,13 +141,22 @@ def document_examples(documents: list, query: str) -> list:
 
 
 def build_site() -> None:
-    from server import analyze, runtime
+    from server import analyze, find_matches, runtime
 
     data = runtime()
     data["dictionary"] = dictionary_files()
     data["passageTokens"] = [analyze(body) for _, _, body in data["documents"]]
+    # Keep the first keystrokes of examples offline too, even without an IME.
+    instant = {
+        term[:n]
+        for term in [*data["queries"], "neko", "remon", "sora", "mori"]
+        for n in range(1, len(term) + 1)
+    }
+    for example in data["examples"]:
+        for query in sorted(instant.difference(example["matches"])):
+            example["matches"][query] = find_matches(example["text"], query)
     data["documentExamples"] = {
-        query: document_examples(data["documents"], query) for query in data["queries"]
+        query: document_examples(data["documents"], query) for query in sorted(instant)
     }
     for name in [
         "index.html",

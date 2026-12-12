@@ -40,7 +40,7 @@ class Matcher:
         mode: SearchMode = "prefix",
         fuzzy: bool = False,
         variants: bool = True,
-        dictionary: Dictionary = "core",
+        dictionary: Dictionary = "auto",
         user_dict: PathArg | None = None,
     ) -> None:
         analyzer = Analyzer(dictionary=dictionary, user_dict=user_dict)

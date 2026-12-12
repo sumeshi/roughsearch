@@ -10,13 +10,14 @@ from dataclasses import dataclass
 from functools import lru_cache
 from importlib.metadata import version
 from importlib.resources import files
+from importlib.util import find_spec
 from os import PathLike
 from pathlib import Path
 from typing import Literal, TypedDict, Unpack
 
 from roughsearch._native import NativeAnalyzer
 
-Dictionary = Literal["small", "core", "full"]
+Dictionary = Literal["auto", "small", "core", "full"]
 SplitMode = Literal["A", "B", "C"]
 PathArg = str | PathLike[str]
 
@@ -72,9 +73,21 @@ def _entries(data: bytes) -> list[tuple[str, str, str]]:
     return list(entries.values())
 
 
-def _load(dictionary: Dictionary, user_dict: PathArg | None) -> NativeAnalyzer:
+def _resolve(dictionary: Dictionary) -> Dictionary:
+    if dictionary == "auto":
+        for name in ("core", "small", "full"):
+            if find_spec(f"sudachidict_{name}") is not None:
+                return name
+        raise ImportError(
+            "Install a Japanese dictionary with 'roughsearch[core]', "
+            "'roughsearch[small]' or 'roughsearch[full]'"
+        )
     if dictionary not in ("small", "core", "full"):
-        raise ValueError("dictionary must be 'small', 'core' or 'full'")
+        raise ValueError("dictionary must be 'auto', 'small', 'core' or 'full'")
+    return dictionary
+
+
+def _load(dictionary: Dictionary, user_dict: PathArg | None) -> NativeAnalyzer:
     name = f"sudachidict_{dictionary}"
     try:
         system = files(name) / "resources" / "system.dic"
@@ -83,7 +96,7 @@ def _load(dictionary: Dictionary, user_dict: PathArg | None) -> NativeAnalyzer:
             f"Install 'roughsearch[{dictionary}]' to use the {dictionary} dictionary"
         ) from error
     # Verify dictionary choice and user data on reopen, independently of the path.
-    tag = f"roughsearch:4:{dictionary}:{version(name)}"
+    tag = f"roughsearch:5:{dictionary}:{version(name)}"
     entries = []
     compiled = None
     if user_dict is not None:
@@ -114,8 +127,9 @@ class Analyzer:
     """Reuse a dictionary without creating an index or acquiring a writer lock."""
 
     def __init__(
-        self, *, dictionary: Dictionary = "core", user_dict: PathArg | None = None
+        self, *, dictionary: Dictionary = "auto", user_dict: PathArg | None = None
     ) -> None:
+        dictionary = _resolve(dictionary)
         self._native = (
             _default(dictionary) if user_dict is None else _load(dictionary, user_dict)
         )

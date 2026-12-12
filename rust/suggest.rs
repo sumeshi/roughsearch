@@ -33,30 +33,18 @@ impl NativeIndex {
                 let stored: TantivyDocument = searcher
                     .doc(DocAddress::new(ord as u32, doc))
                     .map_err(runtime_error)?;
-                let (title, body, tags) = self.fields.stored(&stored)?;
-                for (text, other) in [
-                    (body, [title, tags]),
-                    (title, [body, tags]),
-                    (tags, [title, body]),
-                ] {
-                    if text.is_empty() {
-                        continue;
-                    }
-                    // Both lists are ordered by byte offset. Skip the actual spans
-                    // matched by the query, including readings and synonyms.
-                    let found = plan
-                        .highlights
-                        .evaluate(&self.analyzer, text, &other, false)?;
-                    let mut hits = found.matches.into_iter().peekable();
-                    for word in self.analyzer.words(text, None)? {
+                self.visit_matches(&stored, &plan.highlights, |_, _, matches, words| {
+                    // Both lists are ordered by byte offset.
+                    let mut hits = matches.into_iter().peekable();
+                    for word in words {
                         while hits.next_if(|m| m.span.end <= word.span.start).is_some() {}
                         if hits.peek().is_none_or(|m| m.span.start >= word.span.end)
                             && !analyzer::stopword(&word.term)
                         {
-                            seen.insert(word.term);
+                            seen.insert(word.term.clone());
                         }
                     }
-                }
+                })?;
                 for term in seen.drain() {
                     *counts.entry(term).or_default() += 1;
                 }

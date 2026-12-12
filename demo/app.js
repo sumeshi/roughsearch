@@ -262,9 +262,35 @@ function updateQuery(delay = 100) {
   refreshFind();
 }
 
+// Do not start a large dictionary download for an unfinished IME syllable.
+// Some browsers send one last input event after compositionend. Both paths
+// use the same debounced callback.
+function onCommittedInput(element, update, cancel) {
+  let composing = false;
+  element.addEventListener("compositionstart", () => {
+    composing = true;
+    cancel();
+  });
+  element.addEventListener("compositionend", () => {
+    composing = false;
+    update();
+  });
+  element.oninput = (event) => {
+    if (composing || event.isComposing) cancel();
+    else update();
+  };
+}
+
 function initSearch() {
   chips($("#examples"), runtime.queries);
-  input.oninput = () => updateQuery();
+  onCommittedInput(input, () => updateQuery(), () => {
+    clearTimeout(timer);
+    controller?.abort();
+    clearTimeout(findTimer);
+    finding?.controller.abort();
+    finding = undefined;
+    $("#search").removeAttribute("aria-busy");
+  });
   input.onkeydown = (e) => {
     if (e.isComposing) return;
     if (e.key === "Enter") {

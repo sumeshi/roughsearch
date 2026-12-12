@@ -6,11 +6,19 @@
 
 Roughsearch は、日本語と英語が混在する文章を検索する Python ライブラリです。「認証」を「にんしょう」「ninshou」「認」でも検索できます。形態素解析には Sudachi.rs、全文検索には Tantivy を使い、どちらも Python のプロセス内で動作します。
 
-[ブラウザで試す](demo/README.md) · [トークンの色分け](docs/tokens.png) · [「青」の検索結果](docs/token-search.png) · [読みで検索](docs/playground.png)
+[ブラウザ版のビルド一覧](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml?query=branch%3Adevelop) · [デモの使い方](demo/README.md) · [トークンの色分け](docs/tokens.png) · [「青」の検索結果](docs/token-search.png) · [読みで検索](docs/playground.png)
 
 ## 開発版を試す
 
-Python 3.11 以上、Rust 1.91 以上、[uv](https://docs.astral.sh/uv/) を使います。`develop` ブランチを取得し、リポジトリのルートで次のコマンドを実行すると、Rust 拡張をビルドして Python を起動します。
+Python 3.11 以上に対応しています。[開発版の wheel](https://github.com/sumeshi/roughsearch/actions/workflows/publish-binary-pypi.yaml?query=branch%3Adevelop) を使う場合は、GitHub にログインして成功した実行を開き、OS に合う `packages-*` をダウンロードしてください。展開したフォルダーで次のコマンドを実行できます。Rust のインストールは不要です。
+
+```sh
+python -m pip install --find-links=. --only-binary=roughsearch "roughsearch[core]==0.2.0a3"
+```
+
+`[core]` は一般的な日本語向けです。辞書の容量を抑えたい場合は `[small]` に替えると、Small だけをインストールできます。辞書をすでに持っている場合は `[core]` を省略できます。
+
+ソースからビルドする場合は Rust 1.91 以上と [uv](https://docs.astral.sh/uv/) を使います。`develop` ブランチを取得し、リポジトリのルートで次のコマンドを実行すると、Rust 拡張をビルドして Python を起動します。
 
 ```sh
 uv run --locked --no-dev python
@@ -23,6 +31,8 @@ import roughsearch as rs
 
 text = "OAuth2の認証について"
 assert rs.match("にんしょう", text)
+assert rs.match("ログインAPI", "ログインAPIの設定")
+assert rs.highlight("認", "認証と承認") == "<mark>認証</mark>と承<mark>認</mark>"
 assert rs.highlight("ninshou", text) == "OAuth2の<mark>認証</mark>について"
 
 matcher = rs.compile("さとうたろう")
@@ -145,6 +155,8 @@ with rs.Index(weights={"title": 2.0}) as index:
 
 ## ブラウザで試す
 
+[ブラウザ版のビルド一覧](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml?query=branch%3Adevelop) で成功した実行から `roughsearch-offline` を取得し、展開して `roughsearch-playground.html` を開きます。ダウンロードには GitHub へのログインが必要です。
+
 [デモ](demo/README.md)では、一つの検索欄で、入力した本文と、青空文庫の小説 10 作品から選んだ抜粋 100 件を同時に検索できます。初期表示の宮沢賢治『ポラーノの広場』で「青」を選ぶと、単語一致の「青」と前方一致の「青い」がスコアに応じた濃さになり、その下に 10 件の検索結果が表示されます。
 
 本文はトークン別・品詞別に色分けできます。分割モード A・B・C を切り替えると、語の区切りとトークン数が変わります。
@@ -159,9 +171,9 @@ uv run --locked --no-dev python demo/server.py
 
 ## 辞書とインデックス
 
-標準の辞書は SudachiDict Core です。Small、Full、ユーザー辞書の指定方法は [辞書の選択](docs/index.md#辞書の選択) にあります。DuckDB 版のクライアント、CLI、HTTP API の導入方法は [追加オプション](docs/duckdb-ja.md) を参照してください。
+辞書の自動選択順は Core、Small、Full です。固定する場合やユーザー辞書を使う場合は [辞書の選択](docs/index.md#辞書の選択) にあります。DuckDB 版のクライアント、CLI、HTTP API の導入方法は [追加オプション](docs/duckdb-ja.md) を参照してください。
 
-0.2.0a2 で保存形式が変わりました。旧版のインデックスを使っている場合は、元の文書を新しいディレクトリに[一括登録](docs/index.md#保存と一括更新)してください。
+0.2.0a3 では共起語集計とハイライト用に解析済みの語と文字位置を保存します。旧版のインデックスを使っている場合は、元の文書を新しいディレクトリに[一括登録](docs/index.md#保存と一括更新)してください。
 
 ## ライセンス
 

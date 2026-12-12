@@ -122,6 +122,9 @@ async function requestData(kind, params, signal) {
     if (!response.ok) throw new Error("Local server failed");
     return response.json();
   }
+  // Keep short-lived edits on the precomputed path before the first download.
+  if (!packed && !ready) await new Promise((resolve) => setTimeout(resolve, 350));
+  signal?.throwIfAborted();
   await startWorker();
   signal?.throwIfAborted();
   const id = ++counter;
@@ -375,7 +378,9 @@ function refreshFind() {
   finding = { key, text, controller: new AbortController(), status: "検索中…", active: -1 };
   if (!current[split].length) return setRanges([]);
   const example = runtime.examples.find((e) => e.text === text);
-  if (isDefaultQuery(options) && runtime.queries.includes(options.q)) {
+  if (isDefaultQuery(options) && (
+    runtime.queries.includes(options.q) || Object.hasOwn(runtime.documentExamples ?? {}, options.q)
+  )) {
     if (example) return setRanges(example.matches[options.q]);
     const passage = passages.get(text);
     if (passage && runtime.documentExamples) {
@@ -552,7 +557,10 @@ async function boot() {
     analyze();
   };
   $("#color-by").onchange = draw;
-  sentence.oninput = analyze;
+  onCommittedInput(sentence, analyze, () => {
+    clearTimeout(debounce);
+    analysisController?.abort();
+  });
   $("#restore").onclick = () => {
     const text = savedText;
     savedText = undefined;
