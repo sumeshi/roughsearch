@@ -55,10 +55,40 @@ articles = [
     {"id": 1, "title": "OAuth2", "body": "認証トークンを更新する"},
     {"id": 2, "title": "Python", "body": "パッケージを公開する"},
 ]
+assert rs.rank("にんしょ", articles, key=lambda a: a["body"]) == [articles[0]]
 assert rs.search("にんしょ", articles, fields=["body"]) == [articles[0]]
 ```
 
-`rs.analyze(text)` は、表記、辞書形、正規化形、品詞、読み、文字位置を返します。`rs.search()` は一時的なインデックスを作り、元の文字列や辞書をスコア順に返します。
+`rs.analyze(text)` は、表記、辞書形、正規化形、品詞、読み、文字位置を返します。
+
+`rs.rank()` は各要素を直接採点し、ヒットした元の要素をスコア順に返します。`key` には検索対象の文字列を取り出す関数を渡せます。文書全体での単語の出現頻度やタイトルの重みを順位に反映したい場合は、一時的なインデックスを作る `rs.search()` を使います。
+
+## 辞書からの用語抽出と表記の統一
+
+```python
+import roughsearch as rs
+
+text = "パイソンとRustを使ってPythonのライブラリを作る"
+terms = {"Python": ["パイソン"], "Rust": ["ラスト"]}
+assert rs.extract(text, terms) == ["Python", "Rust"]
+
+spellings = {"パイソン": "Python", "github": "GitHub"}
+assert rs.replace("パイソンとＧｉｔＨｕｂ", spellings, variants=True) == "PythonとGitHub"
+```
+
+`rs.extract()` は別名を代表名にまとめて初出順に返します。出現箇所が必要な場合は `rs.Extractor(terms).matches(text)` を使えます。置換は単語の境界を守り、置換後の文字列は再処理しません。
+
+## 重複候補を探す
+
+```python
+import roughsearch as rs
+
+names = ["株式会社山田商店", "山田商店（株）", "ヤマダ商店"]
+for pair in rs.duplicates(names):
+    print(pair.left, pair.right, pair.reason, pair.score)
+```
+
+法人格の位置や略記、読み、単語の類似度から候補を挙げます。元のデータは変更しません。
 
 ## 同じ文書群を繰り返し検索する
 
@@ -87,6 +117,7 @@ with Index() as index:
 | 用途 | 呼び出し方 |
 |---|---|
 | 検索窓で入力中の語を補完 | `index.suggest("にんしょ")` |
+| 検索結果で一緒に出てくる語と文書数を集計 | `index.cooccurrences("認証")` |
 | 全語一致、いずれかの語に一致 | `mode="all"`、`mode="any"` |
 | 文章から重要語を抽出して検索 | `mode="natural"` |
 | 語順と隣接を指定 | `mode="phrase"` |

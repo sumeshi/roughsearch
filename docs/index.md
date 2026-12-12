@@ -2,6 +2,8 @@
 
 - [日本語の解析](#日本語の解析)
 - [文字列の照合](#文字列の照合)
+- [辞書による抽出と置換](#辞書による抽出と置換)
+- [重複候補の検出](#重複候補の検出)
 - [一時的な検索](#一時的な検索)
 - [保存と一括更新](#保存と一括更新)
 - [検索モード](#検索モード)
@@ -88,7 +90,76 @@ assert matcher.highlight("A < B") == "A &lt; B"
 
 各 `Match.score` はその箇所の一致の種類で決まる点数です。単語一致は 16、前方一致は 8、読み一致は 4、読みの前方一致は 2 です。たとえば `rs.compile("青").matches("青、青い。")` では「青」は 16、「青い」は 8 になります。`Matcher.score(text)` は検索語ごとの最も強い一致や語の近さなどで決まるため、各箇所の点数を単純に足しても求められません。[デモの本文検索](token-search.png)ではこの点数でトークンの濃淡を変えています。
 
+## 辞書による抽出と置換
+
+`rs.extract(text, entities, *, variants=True, readings=False)` は、代表名をキー、別名のリストを値とする辞書を受け取ります。代表名自体も検索対象です。戻り値は初出順の代表名で、同じ名前は1回だけ返します。
+
+```python
+import roughsearch as rs
+
+terms = {"東京": [], "東京大学": ["東大"], "Python": ["パイソン"]}
+text = "🍣 東大でＰＹＴＨＯＮを学び、東京大学でパイソンを教える"
+assert rs.extract(text, terms) == ["東京大学", "Python"]
+
+extractor = rs.Extractor(terms)
+matches = extractor.matches(text)
+assert [m.term for m in matches] == ["東京大学", "Python", "東京大学", "Python"]
+assert text[matches[0].start:matches[0].end] == "東大"
+assert rs.extract("とうきょう", terms, readings=True) == ["東京"]
+
+assert rs.replace("東大でPython3を学ぶ", {"東大": "東京大学", "Python": "Py"}) == "東京大学でPython3を学ぶ"
+assert rs.replace("Ａ B", {"A": "B", "B": "C"}, variants=True) == "B C"
+```
+
+同じ辞書を繰り返し使う場合は `rs.Extractor(entities, ...)` を作成し、`extract(text)` または `matches(text)` を呼び出します。`matches` は出現ごとに代表名 `term`、元の表記 `text`、文字位置 `start` と `end` を持つ `Match` を返します。
+
+- Sudachi の分割モード A で、語の先頭から末尾まで一致する範囲を選びます。重なる場合は開始位置が早い方を、同じ位置から始まる場合は長い方を優先します。
+- `variants=True` では Unicode NFKC、英字の小文字化、ひらがなからカタカナへの変換を適用します。同じ表記が複数の代表名を指すと `ValueError` になります。
+- `readings=True` では読みの一致も許可します。同じ範囲では表記の一致が優先され、複数の代表名に共通する読みだけでは候補を選びません。
+
+`rs.replace(text, replacements, *, variants=False)` は元の語をキー、置換後の文字列を値として受け取ります。既定では表記が一致した箇所だけを置換します。読みの一致は使いません。空文字で削除でき、置換した部分は再度照合しません。抽出と置換の両方で `dictionary` と `user_dict` を指定できます。
+
+## 重複候補の検出
+
+`rs.duplicates(items, *, key=None, threshold=0.85, company_names=True, readings=True)` は、文字列やレコードから確認用のペアを返します。
+
+```python
+import roughsearch as rs
+
+shops = [{"name": n} for n in ["株式会社山田商店", "山田商店（株）", "ヤマダ商店"]]
+pairs = rs.duplicates(shops, key=lambda shop: shop["name"])
+assert [(p.left_index, p.right_index, p.reason) for p in pairs] == [
+    (0, 1, "company"), (0, 2, "reading"), (1, 2, "reading")
+]
+assert pairs[0].left is shops[0] and pairs[0].right is shops[1]
+```
+
+| `reason` | 判定内容 |
+|---|---|
+| `exact` | 元の文字列が一致 |
+| `normalized` | NFKC、小文字化、前後の空白の除去で一致 |
+| `company` | 先頭・末尾の株式会社、有限会社、合同会社、（株）、（有）、（同）を除くと一致 |
+| `reading` | 読みが同じで、漢字表記が競合しない |
+| `tokens` | 内容語の出現回数に基づくコサイン類似度がしきい値以上 |
+
+上から順に判定し、最初の4種類はスコアを1にします。`company_names=False` で法人格の除去を、`readings=False` で読みの比較を無効にできます。`threshold` は 0 より大きく 1 以下で、既定では 0.85 以上のペアを返します。空白だけの項目は無視します。
+
+結果はスコアの降順、同点なら入力位置の順です。スコアは同一人物や同一企業である確率を示すものではありません。自動で統合せず、候補を確認できます。同じ名前が多いと組み合わせは件数の2乗に比例して増えます。
+
 ## 一時的な検索
+
+`rs.rank(query, items, *, key=None, limit=None)` は各要素を `Matcher.score` で直接採点し、一致した要素をスコアの高い順に返します。同点の場合は入力順を保ちます。文字列以外の要素には `key` で文字列を取り出す関数を指定します。
+
+```python
+import roughsearch as rs
+
+users = [{"address": s} for s in ["大阪市", "東京都", "東京駅"]]
+assert rs.rank("とうきょう", users, key=lambda u: u["address"], limit=1) == [users[1]]
+matcher = rs.compile("pyhton", fuzzy=True)
+assert matcher.rank(iter(["Rust", "Python"])) == ["Python"]
+```
+
+`rank` は `rs.compile` と同じ検索オプションを受け取ります。すべての候補を1回ずつ走査し、`limit` を指定すれば上位の要素だけを保持します。繰り返し同じ検索語を使う場合は `matcher.rank(items, key=..., limit=...)` を呼び出せます。
 
 `rs.search(query, documents, *, fields=None, limit=20, offset=0, mode="prefix", fuzzy=False, variants=True)` は一時的に索引を作り、元の要素をスコア順に返します。文字列のリストや辞書のジェネレーターを渡せます。
 
@@ -267,12 +338,15 @@ with Index() as index:
     index.add(2, "認証トークンの確認")
     index.add(3, "図書館の場所")
     assert index.suggest("ninsho") == ["認証"]
+    assert index.cooccurrences("にんしょう", limit=1) == [("トークン", 2)]
     assert index.similar(1)[0].id == 2
     reason = index.explain("にんしょ", 2)
     assert reason.matches[0].kind == "reading_prefix"
 ```
 
 `suggest(prefix, limit=10, *, filters=None)` は、表記、かな、ローマ字のいずれかで始まる語の原文表記を、該当する文書数の多い順に返します。通常の単語候補を優先し、見つからない場合は連続した読みと表記ゆれの候補を返します。削除した文書や絞り込み条件から外れた文書は集計しません。
+
+`cooccurrences(query, limit=10, *, mode="prefix", filters=None, fuzzy=False)` は、検索条件に合う全文書を解析して、検索語と一緒に現れる語を `(正規化した語, 文書数)` のリストで返します。検索に一致した箇所は除き、タイトル・本文・タグで同じ語が繰り返されても1文書につき1回だけ数えます。文書数の降順、同数なら語の昇順に並べます。`limit` は返す語の数を指定します。
 
 `similar(document_id, limit=10, *, offset=0, filters=None)` はタイトルを2回、本文とタグを各1回数えて重要語を選び、共通の語や読みを持つ文書を検索します。元の文書は除外します。存在しない ID は `KeyError` になります。`filters` は返す文書に適用します。
 

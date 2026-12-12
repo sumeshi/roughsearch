@@ -192,7 +192,7 @@ pub fn cues(tokens: &[String]) -> Vec<String> {
     keys
 }
 
-fn stopword(term: &str) -> bool {
+pub(crate) fn stopword(term: &str) -> bool {
     matches!(
         term,
         "方法"
@@ -282,7 +282,7 @@ impl Analyzer {
         Ok(words)
     }
 
-    fn words(
+    pub(crate) fn words(
         &self,
         text: &str,
         mut sequence: Option<&mut IndexedText>,

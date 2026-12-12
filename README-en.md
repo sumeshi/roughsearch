@@ -38,10 +38,40 @@ articles = [
     {"id": 1, "title": "OAuth2", "body": "認証トークンを更新する"},
     {"id": 2, "title": "Python", "body": "パッケージを公開する"},
 ]
+assert rs.rank("にんしょ", articles, key=lambda a: a["body"]) == [articles[0]]
 assert rs.search("にんしょ", articles, fields=["body"]) == [articles[0]]
 ```
 
-`rs.analyze(text)` returns surfaces, dictionary forms, normalized terms, parts of speech, readings and character offsets. `rs.search()` builds a temporary index and returns the original strings or mappings in rank order.
+`rs.analyze(text)` returns surfaces, dictionary forms, normalized terms, parts of speech, readings and character offsets.
+
+`rs.rank()` scores each item directly and returns the original matching objects in score order. Pass a `key` function to select the text to score. Use `rs.search()` to build a temporary index that accounts for document frequency and title weights.
+
+## Extract terms and standardize spelling
+
+```python
+import roughsearch as rs
+
+text = "パイソンとRustを使ってPythonのライブラリを作る"
+terms = {"Python": ["パイソン"], "Rust": ["ラスト"]}
+assert rs.extract(text, terms) == ["Python", "Rust"]
+
+spellings = {"パイソン": "Python", "github": "GitHub"}
+assert rs.replace("パイソンとＧｉｔＨｕｂ", spellings, variants=True) == "PythonとGitHub"
+```
+
+`rs.extract()` resolves aliases and returns each canonical name once, in order of first appearance. Use `rs.Extractor(terms).matches(text)` for individual occurrences and offsets. Replacement respects token boundaries and processes each match once.
+
+## Find potential duplicates
+
+```python
+import roughsearch as rs
+
+names = ["株式会社山田商店", "山田商店（株）", "ヤマダ商店"]
+for pair in rs.duplicates(names):
+    print(pair.left, pair.right, pair.reason, pair.score)
+```
+
+Japanese company prefixes and suffixes, readings and token similarity help identify pairs for review. The original records stay unchanged.
 
 ## Reuse an index
 
@@ -70,6 +100,7 @@ The final word can match a prefix, including a kana or romaji reading. For `認`
 | Use case | API |
 |---|---|
 | Complete a reading | `index.suggest("にんしょ")` |
+| Count documents containing related terms | `index.cooccurrences("認証")` |
 | Match all or any terms | `mode="all"` or `mode="any"` |
 | Extract and rank keywords from a question | `mode="natural"` |
 | Match adjacent tokens in order | `mode="phrase"` |

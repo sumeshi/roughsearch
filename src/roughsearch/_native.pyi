@@ -22,6 +22,16 @@ Row = tuple[str, str, str, str, list[str], list[str]]
 Reason = tuple[str, str, str, str, int, int, float]
 NativeHit = tuple[str, float, str, str, str, list[str], list[Reason]]
 
+class NativeExtractor:
+    def __init__(
+        self,
+        analyzer: NativeAnalyzer,
+        entries: list[tuple[str, str]],
+        variants: bool,
+        readings: bool,
+    ) -> None: ...
+    def matches(self, text: str) -> list[Reason]: ...
+
 class NativeQuery:
     def __init__(
         self,
@@ -67,6 +77,9 @@ class NativeIndex:
     def explain(
         self, request: NativeQuery, id: str
     ) -> tuple[float, list[Reason]] | None: ...
+    def cooccurrences(
+        self, request: NativeQuery, limit: int
+    ) -> list[tuple[str, int]]: ...
     def suggest(
         self, prefix: str, limit: int, filters: EncodedFilters
     ) -> list[str]: ...

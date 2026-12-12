@@ -11,6 +11,8 @@ from roughsearch.analysis import (
     romaji,
     tokenize,
 )
+from roughsearch.duplicates import Duplicate, duplicates
+from roughsearch.entities import Extractor, extract, replace
 from roughsearch.index import (
     Explanation,
     Hit,
@@ -20,7 +22,7 @@ from roughsearch.index import (
     Page,
     SyncResult,
 )
-from roughsearch.matcher import Matcher, compile, highlight, match, score
+from roughsearch.matcher import Matcher, compile, highlight, match, rank, score
 from roughsearch.search import search
 from roughsearch.text import (
     furigana,
@@ -84,10 +86,16 @@ __all__ = [
     "sentences",
     "furigana",
     "similarity",
+    "Duplicate",
+    "duplicates",
+    "Extractor",
+    "extract",
+    "replace",
     "Matcher",
     "compile",
     "match",
     "score",
+    "rank",
     "highlight",
     "__version__",
 ]

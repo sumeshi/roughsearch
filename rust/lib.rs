@@ -1,4 +1,5 @@
 mod analyzer;
+mod entities;
 mod highlight;
 mod maintenance;
 mod matcher;
@@ -432,6 +433,15 @@ impl NativeIndex {
         })
     }
 
+    fn cooccurrences(
+        &self,
+        py: Python<'_>,
+        request: &Request,
+        limit: usize,
+    ) -> PyResult<Vec<(String, usize)>> {
+        py.detach(|| self.cooccurring(request, limit))
+    }
+
     fn suggest(
         &self,
         py: Python<'_>,
@@ -446,6 +456,7 @@ impl NativeIndex {
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<Analyzer>()?;
+    m.add_class::<entities::NativeExtractor>()?;
     m.add_class::<Request>()?;
     m.add_class::<matcher::NativeMatcher>()?;
     m.add_class::<NativeIndex>()

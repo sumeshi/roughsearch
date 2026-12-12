@@ -4,6 +4,7 @@ import math
 import re
 import unicodedata
 from collections import Counter
+from collections.abc import Iterable
 from html import escape
 from typing import Unpack
 
@@ -24,9 +25,13 @@ def katakana(
     text: str, *, mode: SplitMode = "C", **options: Unpack[AnalyzerOptions]
 ) -> str:
     """Read Japanese in katakana while preserving punctuation and identifiers."""
+    return _katakana(text, analyze(text, mode=mode, **options))
+
+
+def _katakana(text: str, tokens: Iterable[Token]) -> str:
     parts: list[str] = []
     cursor = 0
-    for t in analyze(text, mode=mode, **options):
+    for t in tokens:
         parts.append(text[cursor : t.start])
         parts.append(t.surface if t.pos in {"補助記号", "記号"} else t.reading)
         cursor = t.end
@@ -95,19 +100,20 @@ def furigana(
     return "".join(parts) + escape(text[cursor:])
 
 
-def similarity(left: str, right: str, **options: Unpack[AnalyzerOptions]) -> float:
-    """Cosine similarity of normalized content-word counts, independent of order."""
+def _counts(tokens: Iterable[Token]) -> Counter[str]:
+    return Counter(normalize(t.normalized) for t in tokens if t.pos in _CONTENT)
 
-    def counts(text: str) -> Counter[str]:
-        return Counter(
-            normalize(t.normalized)
-            for t in analyze(text, **options)
-            if t.pos in _CONTENT
-        )
 
-    a, b = counts(left), counts(right)
+def _cosine(a: Counter[str], b: Counter[str]) -> float:
     if not a or not b:
         return 0.0
     dot = sum(n * b[w] for w, n in a.items())
     norm = math.sqrt(sum(n * n for n in a.values()) * sum(n * n for n in b.values()))
     return dot / norm
+
+
+def similarity(left: str, right: str, **options: Unpack[AnalyzerOptions]) -> float:
+    """Cosine similarity of normalized content-word counts, independent of order."""
+    return _cosine(
+        _counts(analyze(left, **options)), _counts(analyze(right, **options))
+    )

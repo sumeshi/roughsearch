@@ -1,15 +1,73 @@
 use pyo3::PyResult;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tantivy::query::{BooleanQuery, EnableScoring, Query};
 use tantivy::schema::IndexRecordOption;
-use tantivy::{DocSet, TERMINATED};
+use tantivy::{DocAddress, DocSet, TERMINATED, TantivyDocument};
 use wana_kana::{ConvertJapanese, IsJapaneseStr};
 
 use crate::morphology::normalize;
-use crate::{Filters, variants};
-use crate::{NativeIndex, runtime_error};
+use crate::{Filters, NativeIndex, Request, analyzer, runtime_error, variants};
 
 impl NativeIndex {
+    /// Count each non-query keyword once per matching document, across all fields.
+    pub fn cooccurring(&self, request: &Request, limit: usize) -> PyResult<Vec<(String, usize)>> {
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let searcher = self.reader.searcher();
+        let plan = self.plan(&searcher, request)?;
+        let weight = plan
+            .query
+            .weight(EnableScoring::disabled_from_searcher(&searcher))
+            .map_err(runtime_error)?;
+        let mut counts = HashMap::<String, usize>::new();
+        let mut seen = HashSet::new();
+        for (ord, segment) in searcher.segment_readers().iter().enumerate() {
+            let mut scorer = weight.scorer(segment, 1.0).map_err(runtime_error)?;
+            while scorer.doc() != TERMINATED {
+                let doc = scorer.doc();
+                scorer.advance();
+                if segment.is_deleted(doc) {
+                    continue;
+                }
+                let stored: TantivyDocument = searcher
+                    .doc(DocAddress::new(ord as u32, doc))
+                    .map_err(runtime_error)?;
+                let (title, body, tags) = self.fields.stored(&stored)?;
+                for (text, other) in [
+                    (body, [title, tags]),
+                    (title, [body, tags]),
+                    (tags, [title, body]),
+                ] {
+                    if text.is_empty() {
+                        continue;
+                    }
+                    // Both lists are ordered by byte offset. Skip the actual spans
+                    // matched by the query, including readings and synonyms.
+                    let found = plan
+                        .highlights
+                        .evaluate(&self.analyzer, text, &other, false)?;
+                    let mut hits = found.matches.into_iter().peekable();
+                    for word in self.analyzer.words(text, None)? {
+                        while hits.next_if(|m| m.span.end <= word.span.start).is_some() {}
+                        if hits.peek().is_none_or(|m| m.span.start >= word.span.end)
+                            && !analyzer::stopword(&word.term)
+                        {
+                            seen.insert(word.term);
+                        }
+                    }
+                }
+                for term in seen.drain() {
+                    *counts.entry(term).or_default() += 1;
+                }
+            }
+        }
+        let mut result: Vec<_> = counts.into_iter().collect();
+        result.sort_unstable_by(|(a, na), (b, nb)| nb.cmp(na).then_with(|| a.cmp(b)));
+        result.truncate(limit);
+        Ok(result)
+    }
+
     /// Stream only the prefix range of the suggestion dictionary. Count live
     /// postings so deleted documents cannot leak words, even before a merge.
     pub fn completions(
@@ -44,7 +102,7 @@ impl NativeIndex {
             )
         };
         let mut counts = HashMap::<String, u64>::new();
-        let mut direct = std::collections::HashSet::new();
+        let mut direct = HashSet::new();
         for segment in searcher.segment_readers() {
             let allowed = if let Some(weight) = &filter {
                 let mut allowed = vec![false; segment.max_doc() as usize];

@@ -405,6 +405,26 @@ class Index:
             raise ValueError("limit must be non-negative")
         return self._native.suggest(prefix, limit, filter_terms(filters))
 
+    def cooccurrences(
+        self,
+        query: str,
+        limit: int = 10,
+        *,
+        mode: SearchMode = "prefix",
+        filters: Filters | None = None,
+        fuzzy: bool = False,
+    ) -> list[tuple[str, int]]:
+        """Count keywords in all matching documents, excluding matched spans.
+
+        A keyword contributes at most once per document across title, body
+        and tags. Order by descending document count, then normalized term.
+        """
+        if limit < 0:
+            raise ValueError("limit must be non-negative")
+        return self._native.cooccurrences(
+            self._query(query, mode, filters, fuzzy), limit
+        )
+
     def similar(
         self,
         document_id: DocumentId,
