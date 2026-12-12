@@ -1,34 +1,15 @@
-use std::ops::Range;
-use std::path::PathBuf;
-use std::sync::LazyLock;
-
+use crate::morphology::{Analyzer, normalize};
 use pyo3::PyResult;
-use regex::Regex;
-use sudachi::analysis::stateless_tokenizer::StatelessTokenizer;
-use sudachi::analysis::{Mode, Tokenize};
-use sudachi::config::Config;
-use sudachi::dic::dictionary::JapaneseDictionary;
-use unicode_normalization::UnicodeNormalization;
+use std::collections::HashMap;
+use std::ops::Range;
+use sudachi::analysis::Mode;
 use wana_kana::{ConvertJapanese, IsJapaneseStr};
 
-use crate::runtime_error;
-
-// Extract identifiers before Sudachi can split OAuth2, Node.js, C++ or HTTP/2.
-// Match the original bytes so even width-changing normalization preserves offsets.
-static IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
-    let word = "[a-zA-Z0-9_ａ-ｚＡ-Ｚ０-９＿]+";
-    Regex::new(&format!(
-        r"[.．]?{word}(?:[./．／－-]{word})*(?:[+＋]+|[#＃])?"
-    ))
-    .unwrap()
-});
-
-pub struct Analyzer(JapaneseDictionary);
-
+#[derive(Clone)]
 pub struct Word {
-    span: Range<usize>,
-    term: String,
-    reading: Option<String>,
+    pub span: Range<usize>,
+    pub term: String,
+    pub reading: Option<String>,
 }
 
 // Short prefixes have many completions. Index their frequencies directly,
@@ -65,6 +46,10 @@ impl Form {
 }
 
 impl Word {
+    pub fn fuzzy_allowed(&self) -> bool {
+        (3..=64).contains(&self.term.chars().count())
+    }
+
     pub fn keys(&self) -> impl Iterator<Item = (Form, &str)> {
         std::iter::once((Form::Word, self.term.as_str()))
             .chain(self.reading.as_deref().map(|s| (Form::Reading, s)))
@@ -83,7 +68,7 @@ impl Word {
 pub struct Part {
     pub words: Vec<Word>,
     pub gram: Option<String>,
-    editing: bool,
+    pub editing: bool,
 }
 
 impl Part {
@@ -92,21 +77,30 @@ impl Part {
         self.editing && i + 1 == self.words.len() && (!word.term.is_ascii() || word.term.len() >= 2)
     }
 
-    fn matches(&self, i: usize, word: &Word) -> bool {
+    pub fn match_kind(&self, i: usize, word: &Word) -> Option<&'static str> {
         let input = &self.words[i];
-        let matches = |s: &str, q: &str| s == q || (self.expand(i) && s.starts_with(q));
-        matches(&word.term, &input.term)
-            || word
-                .reading
-                .as_deref()
-                .zip(input.reading.as_deref())
-                .is_some_and(|(kana, q)| {
-                    if q.is_ascii() {
-                        matches(&kana.to_romaji(), q)
-                    } else {
-                        matches(kana, q)
-                    }
-                })
+        if word.term == input.term {
+            return Some("exact");
+        }
+        if self.expand(i) && word.term.starts_with(&input.term) {
+            return Some("prefix");
+        }
+        let q = input.reading.as_deref()?;
+        let kana = word.reading.as_deref()?;
+        let roman;
+        let value = if q.is_ascii() {
+            roman = kana.to_romaji();
+            &roman
+        } else {
+            kana
+        };
+        if value == q {
+            Some("reading")
+        } else if self.expand(i) && value.starts_with(q) {
+            Some("reading_prefix")
+        } else {
+            None
+        }
     }
 }
 
@@ -124,7 +118,7 @@ fn gram_allowed(s: &str) -> bool {
 
 // Keep source byte ranges for highlighting even when normalization changes
 // the width of the original text. Never join fragments across whitespace.
-fn grams(text: &str, mut emit: impl FnMut(&str, Range<usize>)) {
+pub fn grams(text: &str, mut emit: impl FnMut(&str, Range<usize>)) {
     for (start, first) in text.char_indices() {
         if !first.is_alphanumeric() && first != '_' {
             continue;
@@ -146,90 +140,153 @@ fn grams(text: &str, mut emit: impl FnMut(&str, Range<usize>)) {
     }
 }
 
-fn normalize(text: &str) -> String {
-    text.nfkc().collect::<String>().to_lowercase()
+pub struct IndexedText {
+    pub terms: String,
+    pub sequence: String,
+}
+
+fn stopword(term: &str) -> bool {
+    matches!(
+        term,
+        "方法"
+            | "教える"
+            | "知る"
+            | "たい"
+            | "こと"
+            | "事"
+            | "もの"
+            | "物"
+            | "為る"
+            | "する"
+            | "下さる"
+            | "ください"
+            | "出来る"
+            | "有る"
+            | "いる"
+            | "居る"
+            | "何"
+            | "よう"
+            | "ため"
+            | "為"
+            | "お願い"
+            | "仕方"
+            | "つい"
+            | "です"
+            | "ます"
+            | "a"
+            | "an"
+            | "the"
+            | "and"
+            | "or"
+            | "is"
+            | "are"
+            | "of"
+            | "on"
+            | "in"
+            | "to"
+            | "for"
+            | "what"
+            | "which"
+            | "how"
+            | "who"
+            | "where"
+            | "when"
+            | "why"
+            | "with"
+            | "about"
+            | "by"
+            | "you"
+            | "i"
+            | "my"
+            | "me"
+            | "it"
+            | "this"
+            | "that"
+            | "do"
+            | "does"
+            | "can"
+            | "could"
+            | "please"
+            | "tell"
+            | "would"
+            | "should"
+            | "want"
+            | "from"
+            | "at"
+            | "as"
+            | "be"
+    )
 }
 
 impl Analyzer {
-    pub fn new(resources: PathBuf, dictionary: PathBuf) -> PyResult<Self> {
-        let config = Config::new(
-            Some(resources.join("sudachi.json")),
-            Some(resources),
-            Some(dictionary),
-        )
-        .map_err(runtime_error)?;
-        JapaneseDictionary::from_cfg(&config)
-            .map(Self)
-            .map_err(runtime_error)
-    }
-
-    fn japanese(
-        &self,
-        text: &str,
-        mut start: usize,
-        end: usize,
-        words: &mut Vec<Word>,
-    ) -> PyResult<()> {
-        let tokenizer = StatelessTokenizer::new(&self.0);
-        while start < end {
-            // Leave room for Sudachi's input normalization under its 16-bit byte limit.
-            let stop = text.floor_char_boundary((start + 16_000).min(end));
-            let chunk = &text[start..stop];
-            if !chunk.is_ascii() {
-                let tokens = tokenizer
-                    .tokenize(chunk, Mode::A, false)
-                    .map_err(runtime_error)?;
-                // Sudachi marks isolated 認 as a suffix, even during input.
-                let single_kanji = chunk.chars().count() == 1 && chunk.is_kanji();
-                for token in tokens.iter() {
-                    let pos = token.part_of_speech();
-                    if !single_kanji
-                        && (!matches!(pos[0].as_str(), "名詞" | "動詞" | "形容詞")
-                            || matches!(pos[1].as_str(), "代名詞" | "非自立可能" | "助動詞語幹"))
-                    {
-                        continue;
-                    }
-                    let term = normalize(token.normalized_form());
-                    if term.is_empty() {
-                        continue;
-                    }
-                    let reading = if term.as_str().is_kana() {
-                        Some(term.to_katakana())
-                    } else if &*token.surface() == token.dictionary_form() {
-                        Some(token.reading_form().to_owned())
-                    } else {
-                        None
-                    };
-                    words.push(Word {
-                        span: start + token.begin()..start + token.end(),
-                        reading: reading.filter(|s| s.as_str().is_kana()),
-                        term,
-                    });
-                }
-            }
-            start = stop;
-        }
-        Ok(())
-    }
-
-    fn words(&self, text: &str) -> PyResult<Vec<Word>> {
+    /// Sequence fields retain particles and punctuation. They are positional,
+    /// unlike the bag of words, readings, prefixes and grams used for scoring.
+    pub fn sequence(&self, text: &str) -> PyResult<Vec<(String, Range<usize>)>> {
         let mut words = Vec::new();
-        let mut start = 0;
-        for m in IDENTIFIER.find_iter(text) {
-            self.japanese(text, start, m.start(), &mut words)?;
-            words.push(Word {
-                span: m.range(),
-                term: normalize(m.as_str()),
-                reading: None,
-            });
-            start = m.end();
-        }
-        self.japanese(text, start, text.len(), &mut words)?;
+        self.visit(text, Mode::A, |t| {
+            words.push((normalize(t.normalized), t.span));
+        })?;
         Ok(words)
     }
 
-    fn indexed_words(&self, text: &str) -> PyResult<Vec<Word>> {
-        let mut words = self.words(text)?;
+    fn words(&self, text: &str, mut sequence: Option<&mut String>) -> PyResult<Vec<Word>> {
+        let mut words = Vec::new();
+        self.visit(text, Mode::A, |t| {
+            if !t.keep && sequence.is_none() {
+                return;
+            }
+            let term = normalize(t.normalized);
+            if let Some(seq) = sequence.as_mut() {
+                seq.push_str(&term);
+                seq.push(' ');
+            }
+            if !t.keep || term.is_empty() {
+                return;
+            }
+            let reading = if t.user_entry {
+                Some(t.reading.to_katakana())
+            } else if term.as_str().is_kana() {
+                Some(term.to_katakana())
+            } else if !t.reading.is_empty() && &text[t.span.clone()] == t.lemma {
+                Some(t.reading.to_katakana())
+            } else {
+                None
+            };
+            words.push(Word {
+                span: t.span,
+                term,
+                reading: reading.filter(|s| s.as_str().is_kana()),
+            });
+        })?;
+        Ok(words)
+    }
+
+    /// Stable term frequency order. The search planner also accounts for IDF.
+    pub fn important(&self, text: &str, query: bool) -> PyResult<Vec<(Word, usize)>> {
+        let words = if query {
+            // Standalone kana in a question can be a reading, e.g. にんしょう.
+            self.query(text, false)?
+                .into_iter()
+                .flat_map(|p| p.words)
+                .collect()
+        } else {
+            self.words(text, None)?
+        };
+        let mut counts = HashMap::<String, (Word, usize, usize)>::new();
+        for (i, w) in words.into_iter().enumerate() {
+            if !stopword(&w.term)
+                && !(query && w.term.chars().count() == 1 && w.term.as_str().is_hiragana())
+            {
+                counts.entry(w.term.clone()).or_insert((w, 0, i)).1 += 1;
+            }
+        }
+        let mut result: Vec<_> = counts.into_values().collect();
+        result.sort_unstable_by_key(|(_, n, i)| (std::cmp::Reverse(*n), *i));
+        Ok(result.into_iter().map(|(w, n, _)| (w, n)).collect())
+    }
+
+    pub fn indexed_words(&self, text: &str, sequence: Option<&mut String>) -> PyResult<Vec<Word>> {
+        let mut words = self.words(text, sequence)?;
         // Preserve a standalone kana spelling even when Sudachi splits it
         // into particles (にんしょう → に / ん / しょう).
         let mut start = 0;
@@ -255,25 +312,42 @@ impl Analyzer {
         Ok(words)
     }
 
-    pub fn terms(&self, text: &str) -> PyResult<String> {
+    pub fn index_text(
+        &self,
+        text: &str,
+        mut suggest: impl FnMut(&str, &str),
+    ) -> PyResult<IndexedText> {
+        let mut sequence = String::with_capacity(text.len());
         let mut terms = String::with_capacity(text.len());
-        for word in self.indexed_words(text)? {
+        for word in self.indexed_words(text, Some(&mut sequence))? {
             word.index(&mut terms);
+            let display = &text[word.span.clone()];
+            suggest(&word.term, display);
+            if display != word.term {
+                let surface = normalize(display);
+                if surface != word.term {
+                    suggest(&surface, display);
+                }
+            }
+            if let Some(kana) = &word.reading {
+                suggest(kana, display);
+                suggest(&kana.to_romaji(), display);
+            }
         }
         grams(text, |gram, _| {
             terms.push_str("g:");
             terms.push_str(gram);
             terms.push(' ');
         });
-        Ok(terms)
+        Ok(IndexedText { terms, sequence })
     }
 
-    pub fn query(&self, text: &str) -> PyResult<Vec<Part>> {
+    pub fn query(&self, text: &str, prefix: bool) -> PyResult<Vec<Part>> {
         let mut parts = Vec::new();
         let mut input = text.split_whitespace().peekable();
         while let Some(part) = input.next() {
-            let editing = input.peek().is_none() && !text.ends_with(char::is_whitespace);
-            let mut words = self.words(part)?;
+            let editing = prefix && input.peek().is_none() && !text.ends_with(char::is_whitespace);
+            let mut words = self.words(part, None)?;
             let raw = normalize(part);
             if raw.as_str().is_hiragana() {
                 // A kana reading can split differently from the corresponding kanji.
@@ -320,67 +394,5 @@ impl Analyzer {
             });
         }
         Ok(parts)
-    }
-
-    pub fn snippet(&self, text: &str, parts: &[Part]) -> PyResult<Option<String>> {
-        let words = self.indexed_words(text)?;
-        let mut ranges = Vec::new();
-        for part in parts {
-            let start = ranges.len();
-            let mut all_matched = true;
-            for i in 0..part.words.len() {
-                let before = ranges.len();
-                ranges.extend(
-                    words
-                        .iter()
-                        .filter(|w| part.matches(i, w))
-                        .map(|w| w.span.clone()),
-                );
-                all_matched &= ranges.len() > before;
-            }
-            // A gram can straddle a word boundary (証ト in 認証トークン).
-            if !all_matched && let Some(gram) = &part.gram {
-                let mut literal = Vec::new();
-                grams(text, |s, range| {
-                    if s == gram {
-                        literal.push(range);
-                    }
-                });
-                if !literal.is_empty() {
-                    ranges.truncate(start);
-                    ranges.extend(literal);
-                }
-            }
-        }
-        ranges.retain(|s| !s.is_empty());
-        ranges.sort_unstable_by_key(|s| s.start);
-        let mut spans = ranges.into_iter().peekable();
-        let Some(first) = spans.peek() else {
-            return Ok(None);
-        };
-        let start = text[..first.start]
-            .char_indices()
-            .rev()
-            .nth(39)
-            .map_or(0, |(i, _)| i);
-        let end = text[start..]
-            .char_indices()
-            .nth(180)
-            .map_or(text.len(), |(i, _)| start + i)
-            .max(first.end);
-        let mut html = String::new();
-        let mut cursor = start;
-        while let Some(mut span) = spans.next_if(|span| span.end <= end) {
-            while let Some(next) = spans.next_if(|next| next.start <= span.end && next.end <= end) {
-                span.end = span.end.max(next.end);
-            }
-            html.push_str(&htmlescape::encode_minimal(&text[cursor..span.start]));
-            html.push_str("<mark>");
-            html.push_str(&htmlescape::encode_minimal(&text[span.start..span.end]));
-            html.push_str("</mark>");
-            cursor = span.end;
-        }
-        html.push_str(&htmlescape::encode_minimal(&text[cursor..end]));
-        Ok(Some(html))
     }
 }

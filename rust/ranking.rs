@@ -5,15 +5,15 @@ use std::ops::Bound::Excluded;
 
 use tantivy::Term;
 use tantivy::query::{
-    BooleanQuery, BoostQuery, ConstScoreQuery, DisjunctionMaxQuery, InvertedIndexRangeQuery, Query,
-    TermQuery,
+    BooleanQuery, BoostQuery, ConstScoreQuery, DisjunctionMaxQuery, FuzzyTermQuery,
+    InvertedIndexRangeQuery, PhraseQuery, Query, TermQuery,
 };
 use tantivy::schema::{Field, IndexRecordOption};
 
 use crate::Fields;
 use crate::analyzer::{EDGE_LIMIT, Form, Part, Word};
 
-type Clause = Box<dyn Query>;
+pub type Clause = Box<dyn Query>;
 
 // Leave room between tiers for title, BM25 and additional matches.
 const EXACT: f32 = 16.0;
@@ -42,11 +42,11 @@ fn prefix(mut term: Term, score: f32) -> Clause {
 }
 
 impl Fields {
-    fn term_fields(&self) -> [(Field, f32); 2] {
+    pub fn term_fields(&self) -> [(Field, f32); 2] {
         [(self.title_terms, TITLE), (self.body_terms, 1.0)]
     }
 
-    fn word_query(&self, word: &Word, expand: bool, bm25_scale: f32) -> Clause {
+    pub fn word_query(&self, word: &Word, expand: bool, bm25_scale: f32, fuzzy: bool) -> Clause {
         let mut matches = Vec::new();
         for (field, weight) in self.term_fields() {
             for (form, text) in word.keys() {
@@ -68,16 +68,32 @@ impl Fields {
                 }
             }
         }
-        Box::new(DisjunctionMaxQuery::with_tie_breaker(matches, SECONDARY))
+        let main: Clause = Box::new(DisjunctionMaxQuery::with_tie_breaker(matches, SECONDARY));
+        if !fuzzy || !word.fuzzy_allowed() {
+            return main;
+        }
+        // Use the untagged sequence fields so edits cannot cross term namespaces.
+        let mut alternatives = vec![main];
+        for (field, weight) in self.sequence_fields() {
+            let term = Term::from_field_text(field, &word.term);
+            let typo = FuzzyTermQuery::new(term, 1, true);
+            alternatives.push(Box::new(ConstScoreQuery::new(Box::new(typo), 0.5 * weight)));
+        }
+        Box::new(DisjunctionMaxQuery::new(alternatives))
     }
 
-    fn part_query(&self, part: &Part, bm25_scale: f32) -> Clause {
-        let words = part
-            .words
-            .iter()
-            .enumerate()
-            .map(|(i, word)| self.word_query(word, part.expand(i), bm25_scale));
-        let main = BooleanQuery::intersection(words.collect());
+    pub fn part_query(
+        &self,
+        part: &Part,
+        words: Vec<Clause>,
+        bm25_scale: f32,
+        any: bool,
+    ) -> Clause {
+        let main = if any {
+            BooleanQuery::union(words)
+        } else {
+            BooleanQuery::intersection(words)
+        };
         let Some(gram) = &part.gram else {
             return Box::new(main);
         };
@@ -95,15 +111,27 @@ impl Fields {
         ]))
     }
 
-    pub fn query(&self, parts: &[Part], max_doc: u64) -> BooleanQuery {
-        // Tantivy BM25's TF factor is bounded by 1 + k1 (2.2). Scale by
-        // the maximum IDF so rare terms only break ties within a tier.
-        let scale = 0.1 / (2.2 * (2.0 * max_doc as f32 + 2.0).ln());
-        BooleanQuery::intersection(
-            parts
+    fn sequence_fields(&self) -> [(Field, f32); 2] {
+        [(self.title_sequence, TITLE), (self.body_sequence, 1.0)]
+    }
+
+    pub fn phrase(&self, terms: &[String]) -> Clause {
+        let mut matches = Vec::new();
+        for (field, weight) in self.sequence_fields() {
+            let tokens: Vec<_> = terms
                 .iter()
-                .map(|part| self.part_query(part, scale))
-                .collect(),
-        )
+                .map(|s| Term::from_field_text(field, s))
+                .collect();
+            let phrase: Clause = if tokens.len() == 1 {
+                Box::new(TermQuery::new(
+                    tokens[0].clone(),
+                    IndexRecordOption::WithFreqs,
+                ))
+            } else {
+                Box::new(PhraseQuery::new(tokens))
+            };
+            matches.push(Box::new(BoostQuery::new(phrase, weight)) as Clause);
+        }
+        Box::new(DisjunctionMaxQuery::with_tie_breaker(matches, SECONDARY))
     }
 }

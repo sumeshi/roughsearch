@@ -1,0 +1,38 @@
+{
+  "documents": [
+    ["refresh", "OAuth2 認証トークンの更新", "アクセストークンが失効したら、認証トークンを更新します。"],
+    ["errors", "認証エラー", "ログインに失敗する場合の対処方法"],
+    ["approval", "申請の承認", "管理者が申請内容を確認する"],
+    ["password", "パスワードをリセット", "ログイン画面でパスワードを再設定する"],
+    ["code", "Python API", "Python SDK quick start"],
+    ["framework", "Python Django", "Build a web application"],
+    ["rust", "Rust API", "Rust SDK quick start"],
+    ["access", "Token refresh", "How to refresh an OAuth2 access token"],
+    ["expiry", "Token lifetime", "How to check an access token expiry"],
+    ["node", "Node.js で接続", "HTTP/2 クライアントを設定する"],
+    ["cpp", "C++ 入門", "コンパイラの設定"],
+    ["csharp", "C# 入門", "開発環境の設定"],
+    ["coffee", "コーヒー豆", "自宅でコーヒーを淹れる"],
+    ["library", "東京都の図書館", "本を借りるには図書館カードが必要です。"],
+    ["cat", "猫と暮らす", "猫の食事と健康について"]
+  ],
+  "queries": [
+    {"query": "認", "relevant": ["refresh", "errors"], "below": ["approval"]},
+    {"query": "にんしょ", "relevant": ["refresh", "errors"]},
+    {"query": "ＮＩＮＳＨＯＵ", "relevant": ["refresh", "errors"]},
+    {"query": "oauth2 にん", "relevant": ["refresh"]},
+    {"query": "証ト", "relevant": ["refresh"]},
+    {"query": "認証トークンを更新する方法を教えてください", "options": {"mode": "natural"}, "relevant": ["refresh"]},
+    {"query": "パスワードをリセットしたい", "options": {"mode": "natural"}, "relevant": ["password"]},
+    {"query": "図書館で本を借りたい", "options": {"mode": "natural"}, "relevant": ["library"]},
+    {"query": "How do I refresh my OAuth2 token?", "options": {"mode": "natural"}, "relevant": ["access"]},
+    {"query": "access token", "options": {"mode": "phrase"}, "relevant": ["expiry", "access"]},
+    {"query": "pyhton", "options": {"fuzzy": true}, "relevant": ["code", "framework"]},
+    {"query": "Python -Django", "relevant": ["code"]},
+    {"query": "RUST sdk", "options": {"mode": "all"}, "relevant": ["rust"]},
+    {"query": "Node.js 設定", "relevant": ["node"]},
+    {"query": "Ｃ＋＋", "relevant": ["cpp"]},
+    {"query": "ｺｰﾋｰ", "relevant": ["coffee"]},
+    {"query": "ねこ", "relevant": ["cat"]}
+  ]
+}

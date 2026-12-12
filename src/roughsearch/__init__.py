@@ -1,7 +1,18 @@
 from importlib.metadata import PackageNotFoundError, version
 from typing import TYPE_CHECKING
 
-from roughsearch.index import Hit, Index
+from roughsearch.analysis import (
+    Analyzer,
+    Token,
+    analyze,
+    tokenize,
+    nouns,
+    keywords,
+    reading,
+    romaji,
+)
+from roughsearch.index import Hit, Index, Explanation, Match
+from roughsearch.search import search
 
 if TYPE_CHECKING:
     from roughsearch.client import HttpClient as HttpClient
@@ -10,7 +21,7 @@ if TYPE_CHECKING:
 try:
     __version__ = version("roughsearch")
 except PackageNotFoundError:  # pragma: no cover - editable/dev checkout
-    __version__ = "0.1.0"
+    __version__ = "0+unknown"
 
 
 def __getattr__(name: str):
@@ -31,4 +42,19 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-__all__ = ["Hit", "Index", "__version__"]
+__all__ = [
+    "Analyzer",
+    "Token",
+    "analyze",
+    "tokenize",
+    "nouns",
+    "keywords",
+    "reading",
+    "romaji",
+    "Explanation",
+    "Match",
+    "Hit",
+    "Index",
+    "search",
+    "__version__",
+]

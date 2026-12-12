@@ -1,23 +1,28 @@
 mod analyzer;
+mod highlight;
+mod morphology;
+mod query;
 mod ranking;
+mod storage;
+mod suggest;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use tantivy::collector::TopDocs;
-use tantivy::directory::MmapDirectory;
+use tantivy::collector::{Count, TopDocs};
+use tantivy::query::{BooleanQuery, Query};
 use tantivy::schema::{
     FAST, Field, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing, TextOptions, Value,
 };
 use tantivy::{
-    DocAddress, Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, TantivyDocument, Term, doc,
+    DocAddress, IndexReader, IndexWriter, ReloadPolicy, Searcher, TantivyDocument, Term, doc,
 };
 
-use analyzer::{Analyzer, Part};
-
-const FORMAT: &str = "roughsearch:2";
+use highlight::Highlights;
+use morphology::Analyzer;
+use query::{Request, exact_filter};
 
 fn runtime_error(error: impl std::fmt::Display) -> PyErr {
     PyRuntimeError::new_err(error.to_string())
@@ -29,6 +34,10 @@ struct Fields {
     body: Field,
     title_terms: Field,
     body_terms: Field,
+    title_sequence: Field,
+    body_sequence: Field,
+    metadata: Field,
+    suggestions: Field,
 }
 
 impl Fields {
@@ -39,12 +48,21 @@ impl Fields {
                 .set_tokenizer("whitespace")
                 .set_index_option(IndexRecordOption::WithFreqs),
         );
+        let positions = TextOptions::default().set_indexing_options(
+            TextFieldIndexing::default()
+                .set_tokenizer("whitespace")
+                .set_index_option(IndexRecordOption::WithFreqsAndPositions),
+        );
         let fields = Self {
             id: schema.add_text_field("id", STRING | FAST),
             title: schema.add_text_field("title", STORED),
             body: schema.add_text_field("body", STORED),
             title_terms: schema.add_text_field("title_terms", terms.clone()),
             body_terms: schema.add_text_field("body_terms", terms),
+            title_sequence: schema.add_text_field("title_sequence", positions.clone()),
+            body_sequence: schema.add_text_field("body_sequence", positions),
+            metadata: schema.add_text_field("metadata", STRING | STORED),
+            suggestions: schema.add_text_field("suggestions", STRING),
         };
         (fields, schema.build())
     }
@@ -66,23 +84,29 @@ impl Fields {
     }
 }
 
-type Row = (String, String, String);
-type Hit = (String, f32, String, String);
+type Row = (String, String, String, Vec<String>);
+type Hit = (String, f32, String, String, Vec<String>);
+type Reason = (&'static str, &'static str, String, String);
 
 #[pyclass(frozen, module = "roughsearch._native")]
 struct NativeIndex {
     fields: Fields,
     analyzer: Analyzer,
     reader: IndexReader,
-    writer: Mutex<IndexWriter>,
+    writer: Option<Mutex<IndexWriter>>,
 }
 
 impl NativeIndex {
     fn write(&self, apply: impl FnOnce(&IndexWriter) -> PyResult<()>) -> PyResult<()> {
-        let mut writer = self.writer.lock().map_err(runtime_error)?;
+        let mut writer = self
+            .writer
+            .as_ref()
+            .ok_or_else(|| PyValueError::new_err("index is read-only"))?
+            .lock()
+            .map_err(runtime_error)?;
         if let Err(error) = apply(&writer).and_then(|_| {
             let mut commit = writer.prepare_commit().map_err(runtime_error)?;
-            commit.set_payload(FORMAT);
+            commit.set_payload(&self.analyzer.format);
             commit.commit().map_err(runtime_error)
         }) {
             writer.rollback().map_err(runtime_error)?;
@@ -91,24 +115,67 @@ impl NativeIndex {
         self.reader.reload().map_err(runtime_error)
     }
 
-    fn upsert(&self, writer: &IndexWriter, id: &str, title: &str, body: &str) -> PyResult<()> {
+    fn upsert(&self, writer: &IndexWriter, (id, title, body, metadata): Row) -> PyResult<()> {
         let f = &self.fields;
-        let title_terms = self.analyzer.terms(title)?;
-        let body_terms = self.analyzer.terms(body)?;
-        writer.delete_term(f.id_term(id)?);
-        writer
-            .add_document(doc!(
-                f.id => id, f.title => title, f.body => body,
-                f.title_terms => title_terms, f.body_terms => body_terms,
-            ))
-            .map_err(runtime_error)?;
+        let id_term = f.id_term(&id)?;
+        let mut doc = doc!(f.id => id, f.title => title, f.body => body);
+        for value in metadata {
+            if value.len() >= tantivy::tokenizer::MAX_TOKEN_LEN {
+                return Err(PyValueError::new_err("metadata entry is too long"));
+            }
+            doc.add_text(f.metadata, value);
+        }
+        for (text, terms, sequence) in [
+            (&title, f.title_terms, f.title_sequence),
+            (&body, f.body_terms, f.body_sequence),
+        ] {
+            let indexed = self.analyzer.index_text(text, |key, display| {
+                if key.len() + display.len() + 1 < tantivy::tokenizer::MAX_TOKEN_LEN
+                    && !key.contains('\0')
+                {
+                    doc.add_text(f.suggestions, format!("{key}\0{display}"));
+                }
+            })?;
+            doc.add_text(terms, indexed.terms);
+            doc.add_text(sequence, indexed.sequence);
+        }
+        writer.delete_term(id_term);
+        writer.add_document(doc).map_err(runtime_error)?;
         Ok(())
+    }
+
+    fn hit(
+        &self,
+        searcher: &Searcher,
+        score: f32,
+        address: DocAddress,
+        highlights: &Highlights,
+    ) -> PyResult<Hit> {
+        let doc: TantivyDocument = searcher.doc(address).map_err(runtime_error)?;
+        let (title, body) = self.fields.stored(&doc)?;
+        let snippet = match highlights.snippet(&self.analyzer, body, title)? {
+            Some(body) => body,
+            None => highlights
+                .snippet(&self.analyzer, title, body)?
+                .unwrap_or_default(),
+        };
+        let metadata = doc
+            .get_all(self.fields.metadata)
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect();
+        Ok((
+            document_id(searcher, address)?,
+            score,
+            title.to_owned(),
+            snippet,
+            metadata,
+        ))
     }
 
     fn top_docs(
         &self,
         searcher: &Searcher,
-        parts: &[Part],
+        query: &dyn Query,
         limit: isize,
         offset: isize,
     ) -> PyResult<Vec<(f32, DocAddress)>> {
@@ -120,19 +187,13 @@ impl NativeIndex {
         let (limit, offset) = (limit as usize, offset as usize);
         let available = (searcher.num_docs() as usize).saturating_sub(offset);
         let limit = limit.min(available);
-        if parts.is_empty() || limit == 0 {
+        if limit == 0 {
             return Ok(Vec::new());
         }
-        let max_doc = searcher
-            .segment_readers()
-            .iter()
-            .map(|s| u64::from(s.max_doc()))
-            .sum();
-        let query = self.fields.query(parts, max_doc);
         let collector = TopDocs::with_limit(limit)
             .and_offset(offset)
             .order_by_score();
-        searcher.search(&query, &collector).map_err(runtime_error)
+        searcher.search(query, &collector).map_err(runtime_error)
     }
 }
 
@@ -159,33 +220,15 @@ impl NativeIndex {
     #[new]
     fn new(
         py: Python<'_>,
-        resources: PathBuf,
-        dictionary: PathBuf,
+        analyzer: &Analyzer,
         path: Option<PathBuf>,
+        read_only: bool,
     ) -> PyResult<Self> {
+        let analyzer = analyzer.clone();
         py.detach(move || {
-            let analyzer = Analyzer::new(resources, dictionary)?;
             let (fields, schema) = Fields::schema();
-            let index = match path {
-                Some(path) => {
-                    std::fs::create_dir_all(&path)?;
-                    let dir = MmapDirectory::open(path).map_err(runtime_error)?;
-                    let index = Index::open_or_create(dir, schema).map_err(runtime_error)?;
-                    // The schema alone does not describe how search terms are encoded.
-                    let meta = index.load_metas().map_err(runtime_error)?;
-                    match meta.payload.as_deref() {
-                        Some(FORMAT) => index,
-                        None if meta.segments.is_empty() => index,
-                        _ => return Err(PyValueError::new_err(
-                            "incompatible index format; rebuild from source documents in a new directory",
-                        )),
-                    }
-                }
-                None => Index::create_in_ram(schema),
-            };
-            let writer = index
-                .writer_with_num_threads(1, 32_000_000)
-                .map_err(runtime_error)?;
+            let (index, writer) = storage::open(path, schema, read_only, &analyzer.format)?;
+            let writer = writer.map(Mutex::new);
             let reader = index
                 .reader_builder()
                 .reload_policy(ReloadPolicy::Manual)
@@ -195,8 +238,18 @@ impl NativeIndex {
                 fields,
                 analyzer,
                 reader,
-                writer: Mutex::new(writer),
+                writer,
             })
+        })
+    }
+
+    fn reload(&self, py: Python<'_>) -> PyResult<()> {
+        py.detach(|| {
+            let snapshot = self.reader.searcher();
+            if self.writer.is_none() {
+                storage::check_format(snapshot.index(), &self.analyzer.format)?;
+            }
+            self.reader.reload().map_err(runtime_error)
         })
     }
 
@@ -206,8 +259,8 @@ impl NativeIndex {
         }
         py.detach(|| {
             self.write(|writer| {
-                for (id, title, body) in rows {
-                    self.upsert(writer, &id, &title, &body)?;
+                for row in rows {
+                    self.upsert(writer, row)?;
                 }
                 Ok(())
             })
@@ -226,14 +279,14 @@ impl NativeIndex {
     fn search_ids(
         &self,
         py: Python<'_>,
-        query: String,
+        request: &Request,
         limit: isize,
         offset: isize,
     ) -> PyResult<Vec<String>> {
         py.detach(|| {
             let searcher = self.reader.searcher();
-            let parts = self.analyzer.query(&query)?;
-            self.top_docs(&searcher, &parts, limit, offset)?
+            let plan = self.plan(&searcher, request)?;
+            self.top_docs(&searcher, &*plan.query, limit, offset)?
                 .into_iter()
                 .map(|(_, address)| document_id(&searcher, address))
                 .collect()
@@ -243,34 +296,71 @@ impl NativeIndex {
     fn search(
         &self,
         py: Python<'_>,
-        query: String,
+        request: &Request,
         limit: isize,
         offset: isize,
     ) -> PyResult<Vec<Hit>> {
         py.detach(|| {
             let searcher = self.reader.searcher();
-            let parts = self.analyzer.query(&query)?;
-            let mut hits = Vec::new();
-            for (score, address) in self.top_docs(&searcher, &parts, limit, offset)? {
-                let doc: TantivyDocument = searcher.doc(address).map_err(runtime_error)?;
-                let (title, body) = self.fields.stored(&doc)?;
-                let snippet = match self.analyzer.snippet(body, &parts)? {
-                    Some(body) => body,
-                    None => self.analyzer.snippet(title, &parts)?.unwrap_or_default(),
-                };
-                hits.push((
-                    document_id(&searcher, address)?,
-                    score,
-                    title.to_owned(),
-                    snippet,
-                ));
-            }
-            Ok(hits)
+            let plan = self.plan(&searcher, request)?;
+            self.top_docs(&searcher, &*plan.query, limit, offset)?
+                .into_iter()
+                .map(|(score, addr)| self.hit(&searcher, score, addr, &plan.highlights))
+                .collect()
         })
+    }
+
+    fn count(&self, py: Python<'_>, request: &Request) -> PyResult<usize> {
+        py.detach(|| {
+            let searcher = self.reader.searcher();
+            let plan = self.plan(&searcher, request)?;
+            searcher.search(&*plan.query, &Count).map_err(runtime_error)
+        })
+    }
+
+    fn explain(
+        &self,
+        py: Python<'_>,
+        request: &Request,
+        id: &str,
+    ) -> PyResult<Option<(f32, Vec<Reason>)>> {
+        py.detach(|| {
+            let searcher = self.reader.searcher();
+            let plan = self.plan(&searcher, request)?;
+            let filtered = BooleanQuery::intersection(vec![
+                plan.query,
+                exact_filter(self.fields.id_term(id)?),
+            ]);
+            let matches = self.top_docs(&searcher, &filtered, 1, 0)?;
+            let Some(&(score, addr)) = matches.first() else {
+                return Ok(None);
+            };
+            let doc: TantivyDocument = searcher.doc(addr).map_err(runtime_error)?;
+            let (title, body) = self.fields.stored(&doc)?;
+            let mut reasons = Vec::new();
+            for (field, text, other) in [("title", title, body), ("body", body, title)] {
+                for m in plan.highlights.matches(&self.analyzer, text, other)? {
+                    reasons.push((field, m.kind, m.term, text[m.span].to_owned()));
+                }
+            }
+            Ok(Some((score, reasons)))
+        })
+    }
+
+    fn suggest(
+        &self,
+        py: Python<'_>,
+        prefix: &str,
+        limit: usize,
+        filters: Vec<String>,
+    ) -> PyResult<Vec<String>> {
+        py.detach(|| self.completions(prefix, limit, &filters))
     }
 }
 
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<Analyzer>()?;
+    m.add_class::<Request>()?;
     m.add_class::<NativeIndex>()
 }
