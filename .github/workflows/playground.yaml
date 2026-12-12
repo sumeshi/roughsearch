@@ -11,6 +11,7 @@ on:
       - "Cargo.*"
       - "uv.lock"
       - "pyproject.toml"
+      - "wrangler.jsonc"
       - ".github/workflows/playground.yaml"
 
 permissions:
@@ -33,6 +34,13 @@ jobs:
         run: uv run --locked --no-dev python demo/build.py --standalone
       - name: Check browser results against Python
         run: uv run --locked --no-dev --with playwright python demo/verify.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Validate Cloudflare static assets without publishing
+        run: npx --yes wrangler@4.173.1 deploy --dry-run
+        env:
+          WRANGLER_SEND_METRICS: "false"
       - uses: actions/upload-artifact@v4
         with:
           name: roughsearch-offline

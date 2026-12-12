@@ -123,6 +123,7 @@ def build_site() -> None:
     data.update(documents=DOCUMENTS, dictionary=dictionary_files())
     for name in [
         "index.html",
+        "_headers",
         "style.css",
         "tokens.css",
         "landscape.svg",

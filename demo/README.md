@@ -71,6 +71,26 @@ python -m http.server 8765 --bind 127.0.0.1 --directory dist/playground
 
 `demo/build.py` はルートの Cargo.lock に記録された Sudachi.rs を `target/web/` へコピーし、外部プラグインの読み込みを無効化して 32 ビット用のハッシュ定数を補います。Python 版の依存元と Cargo のキャッシュは変更しません。辞書は SudachiDict Core 20260116 に固定し、ビルド時とブラウザで展開した後に SHA-256 を検証します。ライセンス情報は成果物に同梱します。
 
+## Cloudflare で公開する
+
+[Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/) で、[wrangler.jsonc](../wrangler.jsonc) に指定した `dist/playground/` だけを配信します。公開先は `roughsearch.<アカウントのサブドメイン>.workers.dev` です。WebAssembly の処理は利用者のブラウザで動くため、サーバー側の実行コードは不要です。
+
+上の手順でビルドするか、GitHub Actions の `roughsearch-website` を `dist/playground/index.html` が存在するように展開します。単一 HTML 版は [1 ファイル 25 MiB の上限](https://developers.cloudflare.com/workers/platform/limits/#static-assets) を超えるため、オフライン用に分けています。辞書は分割し、ファイル名に内容のハッシュを含めたものだけを [長期キャッシュ](./_headers) します。
+
+Node.js 24 を使い、リポジトリのルートで次のコマンドを実行すると、公開せずに設定と配信対象を確認できます。
+
+```sh
+npx --yes wrangler@4.173.1 deploy --dry-run
+npx --yes wrangler@4.173.1 dev --local
+```
+
+GitHub Actions では `--dry-run` まで実行します。公開するときは、対象の Cloudflare アカウントで `workers.dev` のサブドメインを設定し、次のコマンドを実行します。同じ名前の Worker がある場合はその Worker が更新されます。別の名前で公開するには `wrangler.jsonc` の `name` を変更してください。
+
+```sh
+npx --yes wrangler@4.173.1 login
+npx --yes wrangler@4.173.1 deploy
+```
+
 ## 検証
 
 Chromium または Google Chrome と、Playwright を使います。単一 HTML も生成してから実行します。

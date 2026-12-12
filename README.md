@@ -2,13 +2,21 @@
 
 ![roughsearch-logo](https://gist.githubusercontent.com/sumeshi/c2f430d352ae763273faadf9616a29e5/raw/1b6cc5ab252d12d762f1911717a46be846fc0756/roughsearch.svg)
 
-[日本語](README-ja.md) · [Python API (Japanese)](docs/index.md) · [DuckDB and CLI](docs/duckdb.md)
+[English](README-en.md) · [Python API](docs/index.md) · [DuckDB 版と CLI](docs/duckdb-ja.md)
 
-Roughsearch is a Python library for searching Japanese and English text in the same index. A Rust extension runs Tantivy and Sudachi.rs in the Python process.
+Roughsearch は、日本語と英語が混在する文章を検索する Python ライブラリです。「認証」を「にんしょう」「ninshou」「認」でも検索できます。形態素解析には Sudachi.rs、全文検索には Tantivy を使い、どちらも Python のプロセス内で動作します。
 
-[Browser demo](demo/README.md) · [Token visualization](docs/tokens.png) · [Search results](docs/playground.png)
+[ブラウザで試す](demo/README.md) · [トークンの色分け](docs/tokens.png) · [本文の検索](docs/token-search.png) · [文書の検索](docs/playground.png)
 
-## Match one string at a time
+## 開発版を試す
+
+Python 3.11 以上、Rust 1.91 以上、[uv](https://docs.astral.sh/uv/) を使います。`develop` ブランチを取得し、リポジトリのルートで次のコマンドを実行すると、Rust 拡張をビルドして Python を起動します。
+
+```sh
+uv run --locked --no-dev python
+```
+
+## 文字列を照合する
 
 ```python
 import roughsearch as rs
@@ -22,9 +30,18 @@ names = ["佐藤太郎", "山田花子"]
 assert list(filter(matcher.match, names)) == ["佐藤太郎"]
 ```
 
-Use `rs.match()` for one string or `rs.compile()` to reuse a query across many strings. The matcher also provides `score(text)` and `matches(text)` with character offsets. These calls require no index.
+同じ検索語で複数の文字列を照合するときは、`rs.compile()` で検索語の解析結果を再利用できます。`matcher.score(text)` は文章全体のスコアを、`matcher.matches(text)` は一致した箇所ごとの文字位置、種類、スコアを返します。
 
-## Analyze text and search Python objects
+```python
+import roughsearch as rs
+
+for match in rs.compile("青").matches("青、青い。"):
+    print(match.text, match.kind, match.score)
+# 青 exact 16.0
+# 青い prefix 8.0
+```
+
+## 形態素解析とリストの検索
 
 ```python
 import roughsearch as rs
@@ -41,9 +58,9 @@ articles = [
 assert rs.search("にんしょ", articles, fields=["body"]) == [articles[0]]
 ```
 
-`rs.analyze(text)` returns surfaces, dictionary forms, normalized terms, parts of speech, readings and character offsets. `rs.search()` builds a temporary index and returns the original strings or mappings in rank order.
+`rs.analyze(text)` は、表記、辞書形、正規化形、品詞、読み、文字位置を返します。`rs.search()` は一時的なインデックスを作り、元の文字列や辞書をスコア順に返します。
 
-## Reuse an index
+## 同じ文書群を繰り返し検索する
 
 ```python
 from roughsearch import Index
@@ -63,53 +80,56 @@ with Index() as index:
     print(hits[0].snippet)
 ```
 
-`Index()` lives in memory. Use `Index("articles.index")` to save documents to a directory. Writes are searchable immediately.
+`Index()` はメモリ上で動作します。`Index("articles.index")` を使うとディレクトリに保存できます。書き込みはすぐに検索に反映されます。
 
-The final word can match a prefix, including a kana or romaji reading. For `認`, the prefix in `認証` ranks above the substring in `承認`. Document 1 earns an additional score for matching in both the title and the body.
+既定では最後の語に前方一致を使います。「認」で検索すると「認証」が「承認」より上に来ます。文書 1 はタイトルと本文の両方で一致するため、さらに加点されます。
 
-| Use case | API |
+| 用途 | 呼び出し方 |
 |---|---|
-| Complete a reading | `index.suggest("にんしょ")` |
-| Match all or any terms | `mode="all"` or `mode="any"` |
-| Extract and rank keywords from a question | `mode="natural"` |
-| Match adjacent tokens in order | `mode="phrase"` |
-| Allow a typo | `index.search("pyhton", fuzzy=True)` |
-| Find related documents | `index.similar(1)` |
-| Match a reading across word boundaries | `index.search("にんしょうとーくん")` |
-| Locate matches in the original text | `hit.matches[0].start`, `hit.matches[0].end` |
-| Apply a database delta | `index.sync(documents, deleted_ids=[3])` |
-| Inspect why a result matched | `index.explain("認証", 1)` |
+| 検索窓で入力中の語を補完 | `index.suggest("にんしょ")` |
+| 全語一致、いずれかの語に一致 | `mode="all"`、`mode="any"` |
+| 文章から重要語を抽出して検索 | `mode="natural"` |
+| 語順と隣接を指定 | `mode="phrase"` |
+| タイプミスを許容 | `index.search("pyhton", fuzzy=True)` |
+| 複数語にまたがる読み | `index.search("にんしょうとーくん")` |
+| 画面上で強調する文字位置 | `hit.matches[0].start`、`hit.matches[0].end` |
+| データベースの変更を反映 | `index.sync(documents, deleted_ids=[3])` |
+| 関連文書、検索理由 | `index.similar(1)`、`index.explain("認証", 1)` |
 
-## Filter by price and count matching products by brand
+## 価格で絞り込んでブランドごとの件数を集計する
 
 ```python
 import roughsearch as rs
 
 with rs.Index(weights={"title": 2.0}) as index:
-    index.add(1, "For commuting", title="Wireless earbuds", metadata={"brand": "A", "price": 89})
-    index.add(2, "For running", title="Wireless earbuds", metadata={"brand": "B", "price": 125})
+    index.add(1, "通勤用", title="ワイヤレスイヤホン", metadata={"brand": "A", "price": 8900})
+    index.add(2, "運動用", title="ワイヤレスイヤホン", metadata={"brand": "B", "price": 12500})
     page = index.search_page(
-        "wireless earbuds", filters={"price": {"lte": 100}}, facets=["brand"]
+        "ワイヤレスイヤホン", filters={"price": {"lte": 10000}}, facets=["brand"]
     )
     assert page.total == 1 and page.facets["brand"] == {"A": 1}
 ```
 
-Use `group_by` to keep one hit per article and pass `page.next_cursor` as `cursor` to fetch the next page.
+`search_page()` は `group_by` で同じ記事の結果をまとめ、`next_cursor` で続きを取得できます。[Python API](docs/index.md) に日付の指定方法、検索順位、差分同期の例があります。
 
-## Try the development version
+## ブラウザで試す
 
-Roughsearch requires Python 3.11+. To build the `develop` branch from this checkout, install Rust 1.91+ and [uv](https://docs.astral.sh/uv/), then run the following command.
+[デモ](demo/README.md)では、宮沢賢治『ポラーノの広場』の一節や自分で入力した文章をトークン別・品詞別に色分けできます。分割モード A・B・C を切り替えると、語の区切りとトークン数が変わります。「本文を検索」に「青」と入力すると、単語一致の「青」と前方一致の「青い」がスコアに応じた濃さで表示されます。
+
+[![「青」で本文を検索したときの一致箇所とスコア](docs/token-search.png)](demo/README.md)
+
+WebAssembly 版は、辞書の読み込みから検索までブラウザ内で実行します。Python 版をローカルで試すには、次のコマンドを実行して [http://127.0.0.1:8765](http://127.0.0.1:8765) を開きます。
 
 ```sh
-uv run --locked --no-dev python
+uv run --locked --no-dev python demo/server.py
 ```
 
-The [playground](demo/README.md) highlights token boundaries in a passage from Kenji Miyazawa’s *ポラーノの広場*. Paste your own text, switch between Sudachi modes A, B and C, or color words by part of speech. [Search the passage](docs/token-search.png) to see stronger matches in darker colors. The WebAssembly build runs the tokenizer and direct matcher in a browser worker. The local Python version uses the same tokenizer and a Tantivy index. Run it with `uv run --locked --no-dev python demo/server.py` and open [http://127.0.0.1:8765](http://127.0.0.1:8765).
+## 辞書とインデックス
 
-The default dictionary is SudachiDict Core. Install the `small` or `full` extra and pass `dictionary="small"` or `dictionary="full"` to select another dictionary. A CSV file or compiled Sudachi user dictionary can be supplied with `user_dict=`. The storage format changed in 0.2.0a2. Rebuild older indexes from their source documents in a new directory.
+標準の辞書は SudachiDict Core です。Small、Full、ユーザー辞書の指定方法は [辞書の選択](docs/index.md#辞書の選択) にあります。DuckDB 版のクライアント、CLI、HTTP API の導入方法は [追加オプション](docs/duckdb-ja.md) を参照してください。
 
-See the [Python API guide (Japanese)](docs/index.md) for ranking, filters, bulk writes and concurrent readers. The [DuckDB client, CLI and HTTP API](docs/duckdb.md) are available with the `duckdb` extra.
+0.2.0a2 で保存形式が変わりました。旧版のインデックスを使っている場合は、元の文書を新しいディレクトリに[一括登録](docs/index.md#保存と一括更新)してください。
 
-## License
+## ライセンス
 
-[MIT](LICENSE). [Sudachi](https://github.com/WorksApplications/Sudachi) is licensed under Apache 2.0.
+[MIT](LICENSE)。[Sudachi](https://github.com/WorksApplications/Sudachi) は Apache License 2.0 です。

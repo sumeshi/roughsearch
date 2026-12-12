@@ -138,3 +138,8 @@ samples/*
 # Rust and maturin
 /target/
 *.pyd
+
+# Cloudflare Wrangler
+/.wrangler/
+/.dev.vars
+/.dev.vars.*
