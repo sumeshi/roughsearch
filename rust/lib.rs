@@ -1,6 +1,6 @@
 mod analyzer;
+mod ranking;
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -8,7 +8,6 @@ use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use tantivy::collector::TopDocs;
 use tantivy::directory::MmapDirectory;
-use tantivy::query::{BooleanQuery, BoostQuery, Query, TermQuery};
 use tantivy::schema::{
     FAST, Field, IndexRecordOption, STORED, STRING, Schema, TextFieldIndexing, TextOptions, Value,
 };
@@ -16,7 +15,9 @@ use tantivy::{
     DocAddress, Index, IndexReader, IndexWriter, ReloadPolicy, Searcher, TantivyDocument, Term, doc,
 };
 
-use analyzer::{Analyzer, Word};
+use analyzer::{Analyzer, Part};
+
+const FORMAT: &str = "roughsearch:2";
 
 fn runtime_error(error: impl std::fmt::Display) -> PyErr {
     PyRuntimeError::new_err(error.to_string())
@@ -48,25 +49,20 @@ impl Fields {
         (fields, schema.build())
     }
 
+    fn stored<'a>(&self, doc: &'a TantivyDocument) -> PyResult<(&'a str, &'a str)> {
+        let text = |field| {
+            doc.get_first(field)
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| runtime_error("missing stored document text"))
+        };
+        Ok((text(self.title)?, text(self.body)?))
+    }
+
     fn id_term(&self, id: &str) -> PyResult<Term> {
         if id.len() >= tantivy::tokenizer::MAX_TOKEN_LEN {
             return Err(PyValueError::new_err("document id is too long"));
         }
         Ok(Term::from_field_text(self.id, id))
-    }
-
-    // Every query word must match. Its reading and the two fields are alternatives.
-    fn clause(&self, word: &Word) -> Box<dyn Query> {
-        let mut variants: Vec<Box<dyn Query>> = Vec::new();
-        for (i, text) in word.variants().enumerate() {
-            for (field, boost) in [(self.title_terms, 3.0), (self.body_terms, 1.0)] {
-                let term = Term::from_field_text(field, text);
-                let query = TermQuery::new(term, IndexRecordOption::WithFreqs);
-                let weight = if i == 0 { boost } else { boost * 0.25 };
-                variants.push(Box::new(BoostQuery::new(Box::new(query), weight)));
-            }
-        }
-        Box::new(BooleanQuery::union(variants))
     }
 }
 
@@ -84,17 +80,60 @@ struct NativeIndex {
 impl NativeIndex {
     fn write(&self, apply: impl FnOnce(&IndexWriter) -> PyResult<()>) -> PyResult<()> {
         let mut writer = self.writer.lock().map_err(runtime_error)?;
-        if let Err(error) = apply(&writer).and_then(|_| writer.commit().map_err(runtime_error)) {
+        if let Err(error) = apply(&writer).and_then(|_| {
+            let mut commit = writer.prepare_commit().map_err(runtime_error)?;
+            commit.set_payload(FORMAT);
+            commit.commit().map_err(runtime_error)
+        }) {
             writer.rollback().map_err(runtime_error)?;
             return Err(error);
         }
         self.reader.reload().map_err(runtime_error)
     }
 
+    fn upsert(&self, writer: &IndexWriter, id: &str, title: &str, body: &str) -> PyResult<()> {
+        let f = &self.fields;
+        let title_terms = self.analyzer.terms(title)?;
+        let body_terms = self.analyzer.terms(body)?;
+        writer.delete_term(f.id_term(id)?);
+        writer
+            .add_document(doc!(
+                f.id => id, f.title => title, f.body => body,
+                f.title_terms => title_terms, f.body_terms => body_terms,
+            ))
+            .map_err(runtime_error)?;
+        Ok(())
+    }
+
+    // The prototype stored readings and surface forms in the same term space.
+    // Retokenize the live snapshot once, committing the format and data together.
+    fn upgrade(&self) -> PyResult<()> {
+        let snapshot = self.reader.searcher();
+        let meta = snapshot.index().load_metas().map_err(runtime_error)?;
+        match meta.payload.as_deref() {
+            Some(FORMAT) => return Ok(()),
+            Some(_) => return Err(runtime_error("unsupported roughsearch index version")),
+            None if snapshot.num_docs() == 0 => return Ok(()),
+            None => {}
+        }
+        self.write(|writer| {
+            for (ord, segment) in snapshot.segment_readers().iter().enumerate() {
+                for doc_id in segment.doc_ids_alive() {
+                    let addr = DocAddress::new(ord as u32, doc_id);
+                    let id = document_id(&snapshot, addr)?;
+                    let doc: TantivyDocument = snapshot.doc(addr).map_err(runtime_error)?;
+                    let (title, body) = self.fields.stored(&doc)?;
+                    self.upsert(writer, &id, title, body)?;
+                }
+            }
+            Ok(())
+        })
+    }
+
     fn top_docs(
         &self,
         searcher: &Searcher,
-        words: &[Word],
+        parts: &[Part],
         limit: isize,
         offset: isize,
     ) -> PyResult<Vec<(f32, DocAddress)>> {
@@ -106,11 +145,15 @@ impl NativeIndex {
         let (limit, offset) = (limit as usize, offset as usize);
         let available = (searcher.num_docs() as usize).saturating_sub(offset);
         let limit = limit.min(available);
-        if words.is_empty() || limit == 0 {
+        if parts.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
-        let query =
-            BooleanQuery::intersection(words.iter().map(|w| self.fields.clause(w)).collect());
+        let max_doc = searcher
+            .segment_readers()
+            .iter()
+            .map(|s| u64::from(s.max_doc()))
+            .sum();
+        let query = self.fields.query(parts, max_doc);
         let collector = TopDocs::with_limit(limit)
             .and_offset(offset)
             .order_by_score();
@@ -164,12 +207,14 @@ impl NativeIndex {
                 .reload_policy(ReloadPolicy::Manual)
                 .try_into()
                 .map_err(runtime_error)?;
-            Ok(Self {
+            let native = Self {
                 fields,
                 analyzer,
                 reader,
                 writer: Mutex::new(writer),
-            })
+            };
+            native.upgrade()?;
+            Ok(native)
         })
     }
 
@@ -179,17 +224,8 @@ impl NativeIndex {
         }
         py.detach(|| {
             self.write(|writer| {
-                let f = &self.fields;
                 for (id, title, body) in rows {
-                    let title_terms = self.analyzer.terms(&title)?;
-                    let body_terms = self.analyzer.terms(&body)?;
-                    writer.delete_term(f.id_term(&id)?);
-                    writer
-                        .add_document(doc!(
-                            f.id => id, f.title => title, f.body => body,
-                            f.title_terms => title_terms, f.body_terms => body_terms,
-                        ))
-                        .map_err(runtime_error)?;
+                    self.upsert(writer, &id, &title, &body)?;
                 }
                 Ok(())
             })
@@ -214,8 +250,8 @@ impl NativeIndex {
     ) -> PyResult<Vec<String>> {
         py.detach(|| {
             let searcher = self.reader.searcher();
-            let words = self.analyzer.query(&query)?;
-            self.top_docs(&searcher, &words, limit, offset)?
+            let parts = self.analyzer.query(&query)?;
+            self.top_docs(&searcher, &parts, limit, offset)?
                 .into_iter()
                 .map(|(_, address)| document_id(&searcher, address))
                 .collect()
@@ -231,20 +267,14 @@ impl NativeIndex {
     ) -> PyResult<Vec<Hit>> {
         py.detach(|| {
             let searcher = self.reader.searcher();
-            let words = self.analyzer.query(&query)?;
-            let terms: HashSet<_> = words.iter().flat_map(Word::variants).collect();
+            let parts = self.analyzer.query(&query)?;
             let mut hits = Vec::new();
-            for (score, address) in self.top_docs(&searcher, &words, limit, offset)? {
+            for (score, address) in self.top_docs(&searcher, &parts, limit, offset)? {
                 let doc: TantivyDocument = searcher.doc(address).map_err(runtime_error)?;
-                let text = |field| {
-                    doc.get_first(field)
-                        .and_then(|v| v.as_str())
-                        .unwrap_or_default()
-                };
-                let title = text(self.fields.title);
-                let snippet = match self.analyzer.snippet(text(self.fields.body), &terms)? {
+                let (title, body) = self.fields.stored(&doc)?;
+                let snippet = match self.analyzer.snippet(body, &parts)? {
                     Some(body) => body,
-                    None => self.analyzer.snippet(title, &terms)?.unwrap_or_default(),
+                    None => self.analyzer.snippet(title, &parts)?.unwrap_or_default(),
                 };
                 hits.push((
                     document_id(&searcher, address)?,

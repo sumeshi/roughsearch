@@ -81,7 +81,10 @@ class Index:
         self._native.delete(_key(id))
 
     def search(self, query: str, limit: int = 20, *, offset: int = 0) -> list[Hit]:
-        """Return ranked matches with HTML-escaped, highlighted snippets."""
+        """Match all words, expanding the final word until a trailing space.
+
+        Results are ranked and include HTML-escaped, highlighted snippets.
+        """
         rows = self._native.search(query, limit, offset)
         return [
             Hit(_decode(key), score, title, snippet)

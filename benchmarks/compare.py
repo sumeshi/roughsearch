@@ -14,10 +14,14 @@ def elapsed_ms(operation):
     return 1000 * (perf_counter() - start)
 
 
+def latency_ms(search, query):
+    assert len(search(query)) == 10
+    return median(elapsed_ms(lambda: search(query)) for _ in range(30))
+
+
 def measure(name, populate, search, update):
     load = elapsed_ms(populate)
-    assert len(search("認証")) == 10
-    latency = median(elapsed_ms(lambda: search("認証")) for _ in range(30))
+    latency = latency_ms(search, "認証")
     change = elapsed_ms(update)
     assert [hit.id for hit in search("revised")] == ["0"]
     print(
@@ -62,6 +66,9 @@ def compare(root, count):
             lambda term: index.search(term, limit=10),
             lambda: index.add("0", "revised", title="API ガイド 0"),
         )
+        for query in ("認", "にんし", "nin", "python にん", "yth"):
+            latency = latency_ms(lambda term: index.search(term, limit=10), query)
+            print(f"Index {query!r}: {latency:.2f} ms")
 
 
 if __name__ == "__main__":
