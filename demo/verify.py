@@ -23,11 +23,42 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
     page = context.new_page()
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.goto(url)
-    modes = page.locator(".mode-row")
-    expect(modes).to_have_count(3)
-    assert [m.locator(".token").count() for m in modes.all()] == [9, 8, 7]
-    page.locator("#presets button", has_text="地名").click()
-    expect(modes.last.locator(".token").first).to_contain_text("関西国際空港")
+    modes = page.locator(".modes button")
+    rows = page.locator("#rows")
+    tokens = rows.locator(".token")
+    expect(tokens).to_have_count(139)
+    example = page.input_value("#sentence")
+    assert example.startswith("あのイーハトーヴォ") and "\n　また" in example
+    expect(page.locator("#length")).to_have_text("259")
+    for i, count in enumerate((139, 137, 137)):
+        modes.nth(i).click()
+        expect(page.locator("#count")).to_have_text(str(count))
+        assert tokens.all_text_contents() == rs.tokenize(example, mode="ABC"[i])
+        assert rows.text_content() == example
+    colors = tokens.evaluate_all(
+        "els => els.map(t => getComputedStyle(t).backgroundColor)"
+    )
+    assert all(a != b for a, b in zip(colors, colors[1:]))
+    assert tokens.first.evaluate("t => getComputedStyle(t).display") == "inline"
+    tokens.first.focus()
+    page.keyboard.press("ArrowRight")
+    expect(tokens.nth(1)).to_be_focused()
+    expect(page.locator("#inspect")).to_contain_text("イーハトーヴォ")
+    page.keyboard.press("ArrowLeft")
+    expect(tokens.first).to_be_focused()
+    tokens.nth(1).hover()
+    expect(page.locator("#inspect")).to_contain_text("[2:9]")
+    page.keyboard.press("Escape")
+    expect(page.locator("#inspect")).to_be_hidden()
+    page.select_option("#presets", label="地名")
+    expect(tokens.first).to_have_text("関西国際空港")
+    page.select_option("#presets", label="ポラーノの広場")
+    assert rows.text_content() == example
+    for width in (320, 390, 768, 1024, 1360):
+        page.set_viewport_size({"width": width, "height": 850})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
+            width
+        )
     assert not any(".bin" in r or ".wasm" in r for r in requests)
     if standalone:
         assert [r for r in requests if r.startswith("http")] == [url]
@@ -37,44 +68,44 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
     text = "🍣 今日、東京都で Python と検索エンジンを試した。"
     page.fill("#sentence", text)
     expect(page.locator("#engine")).to_have_text("WebAssembly で実行中", timeout=60000)
-    expect(modes.first).to_contain_text("Python")
+    expect(rows).to_contain_text("Python")
     if not standalone:
         assert any(r.endswith(".wasm") for r in requests)
         assert any(r.endswith(".bin") for r in requests)
         context.set_offline(True)
 
     for i, mode in enumerate(("A", "B", "C")):
-        assert modes.nth(i).locator(".token strong").all_text_contents() == rs.tokenize(
-            text, mode=mode
-        )
-    page.locator("#color-by").select_option("mode")
-    assert (
-        len(
-            set(
-                row.locator(".token").first.get_attribute("class")
-                for row in modes.all()
-            )
-        )
-        == 3
-    )
-    page.locator("#legend button").first.click()
-    expect(modes.last.locator(".token").first).to_have_class("token violet dim")
-    page.locator("#color-by").select_option("pos")
+        modes.nth(i).click()
+        assert tokens.all_text_contents() == rs.tokenize(text, mode=mode)
+        assert rows.text_content() == text
+    page.select_option("#color-by", "pos")
+    page.locator("#legend button", has_text="識別子").click()
+    expect(rows.locator(".dim")).not_to_have_count(0)
+    expect(rows.locator(".dim", has_text="Python")).to_have_count(0)
+    page.select_option("#color-by", "token")
+    expect(page.locator("#legend")).to_be_hidden()
     page.locator('[data-label="reading"]').click()
-    word = modes.last.locator(".token", has_text="検索エンジン")
-    expect(word).to_contain_text("ケンサクエンジン")
+    word = rows.locator(".token", has_text="ケンサクエンジン")
     word.click()
     start = text.index("検索エンジン")
     expect(page.locator("#inspect")).to_contain_text(f"[{start}:{start + 6}]")
     page.locator('[data-label="romaji"]').click()
-    expect(word).to_contain_text("kensakuenjin")
+    expect(rows).to_contain_text("kensakuenjin")
+    page.locator('[data-label="surface"]').click()
+    long_text = "  <b>🍣</b>\n" + (example + "\n") * 8
+    page.fill("#sentence", long_text)
+    expect(tokens).to_have_count(len(rs.tokenize(long_text, mode="C")))
+    assert rows.text_content() == long_text
+    assert not rows.locator("b").count()
+    assert tokens.all_text_contents() == rs.tokenize(long_text, mode="C")
+    page.fill("#sentence", "a" * 20_001)
+    expect(rows).to_contain_text("20,000")
+    expect(tokens).to_have_count(0)
+    page.locator("#erase").click()
+    expect(page.locator("#count")).to_have_text("0")
+    expect(rows).to_be_empty()
     page.fill("#sentence", "すもももももももものうち")
-    expect(modes.first.locator(".token strong").first).to_have_text("すもも")
-    for width in (320, 390, 768, 1024, 1360):
-        page.set_viewport_size({"width": width, "height": 850})
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
-            width
-        )
+    expect(tokens.first).to_have_text("すもも")
 
     page.locator('.tabs a[href="#search"]').click()
     expect(page.locator(".hit")).to_have_count(5)
@@ -97,7 +128,7 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
         assert (
             abs(float(hit.locator(".score").inner_text()) - rs.score(q, text)) < 0.006
         )
-    assert not any("/analyze?" in r or "/search?" in r for r in requests)
+    assert not any("/analyze" in r or "/search?" in r for r in requests)
     assert not errors, errors
     context.close()
     print("Verified", url)

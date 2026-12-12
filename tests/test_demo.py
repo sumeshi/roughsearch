@@ -1,5 +1,8 @@
+import json
 from pathlib import Path
 from runpy import run_path
+from threading import Thread
+from urllib.request import urlopen
 
 import pytest
 
@@ -33,7 +36,13 @@ def test_playground_queries_real_index():
 def test_playground_compares_token_spans_and_example_modes():
     demo = run_path(str(Path(__file__).parents[1] / "demo" / "server.py"))
     runtime = demo["runtime"]()
-    primary = runtime["examples"][0]["tokens"]
+    polano = runtime["examples"][0]
+    assert len(polano["text"]) == 259
+    assert "\n　また" in polano["text"]
+    assert [len(line) for line in polano["tokens"]] == [139, 137, 137]
+    assert polano["tokens"][0][1][0] == "イーハトーヴォ"
+    assert polano["tokens"][0][1][7:] == (2, 9)
+    primary = runtime["examples"][1]["tokens"]
     assert [len(line) for line in primary] == [9, 8, 7]
     assert [t[0] for t in primary[0]][:2] == ["東京", "都"]
     assert primary[1][0][0] == "東京都"
@@ -47,5 +56,25 @@ def test_playground_compares_token_spans_and_example_modes():
         assert any(t[0] == "OAuth2" and t[4] == "識別子" for t in line)
         assert all(text[t[7] : t[8]] == t[0] for t in line)
     assert demo["analyze"]("") == [[], [], []]
+    assert runtime["maxCharacters"] == 20_000
     with pytest.raises(ValueError):
-        demo["analyze"]("文" * 501)
+        demo["analyze"]("文" * (runtime["maxCharacters"] + 1))
+
+
+def test_playground_analyzes_long_japanese_post():
+    demo = run_path(str(Path(__file__).parents[1] / "demo" / "server.py"))
+    text = (demo["POLANO"] + "\n") * 30
+    with demo["Server"](("127.0.0.1", 0), demo["Handler"]) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/analyze"
+            with urlopen(url, data=text.encode("utf-8"), timeout=10) as response:
+                lines = json.load(response)["tokens"]
+            assert len(lines) == 3
+            for line in lines:
+                assert line[-1][8] == len(text) - 1
+                assert all(text[t[7] : t[8]] == t[0] for t in line)
+        finally:
+            server.shutdown()
+            thread.join()

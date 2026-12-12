@@ -16,7 +16,12 @@ from roughsearch.analysis import SplitMode
 from roughsearch.index import SearchMode
 
 MODES: tuple[SplitMode, ...] = ("A", "B", "C")
+MAX_CHARACTERS = 20_000
+# 宮沢賢治「ポラーノの広場」序文（青空文庫、作品 ID 1935）
+POLANO = """あのイーハトーヴォのすきとおった風、夏でも底に冷たさをもつ青いそら、うつくしい森で飾られたモリーオ市、郊外のぎらぎらひかる草の波。
+　またそのなかでいっしょになったたくさんのひとたち、ファゼーロとロザーロ、羊飼のミーロや、顔の赤いこどもたち、地主のテーモ、山猫博士のボーガント・デストゥパーゴなど、いまこの暗い巨きな石の建物のなかで考えていると、みんなむかし風のなつかしい青い幻燈のように思われます。では、わたくしはいつかの小さなみだしをつけながら、しずかにあの年のイーハトーヴォの五月から十月までを書きつけましょう。"""
 EXAMPLES = [
+    ("ポラーノの広場", POLANO),
     ("複合語", "東京都で検索エンジンを作った。"),
     ("地名", "関西国際空港で飛行機に乗った。"),
     ("日英混在", "Python から OAuth2 の認証トークンを更新する。"),
@@ -100,14 +105,15 @@ STATIC = {
 
 
 def analyze(text: str) -> list:
-    if len(text) > 500:
-        raise ValueError("解析は500文字までです。")
+    if len(text) > MAX_CHARACTERS:
+        raise ValueError("解析は20,000文字までです。")
     return [[astuple(token) for token in rs.analyze(text, mode=mode)] for mode in MODES]
 
 
 def runtime() -> dict:
     return {
         "version": rs.__version__,
+        "maxCharacters": MAX_CHARACTERS,
         "examples": [
             {"label": label, "text": text, "tokens": analyze(text)}
             for label, text in EXAMPLES
@@ -190,6 +196,23 @@ class Server(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     server: Server
 
+    def do_POST(self) -> None:
+        # Large Japanese inputs can exceed the HTTP request-line limit.
+        if urlsplit(self.path).path != "/analyze":
+            self.send_error(404)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "-1"))
+            if not 0 <= length <= 4 * MAX_CHARACTERS:
+                self.send_error(413)
+                return
+            text = self.rfile.read(length).decode("utf-8")
+            data = json.dumps({"tokens": analyze(text)}, ensure_ascii=False).encode()
+        except ValueError:
+            self.send_error(400)
+            return
+        self.respond(200, "application/json", data)
+
     def do_GET(self) -> None:
         url = urlsplit(self.path)
         status = 200
@@ -199,15 +222,11 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/runtime.json":
             mime = "application/json"
             data = json.dumps(runtime(), ensure_ascii=False).encode()
-        elif url.path in ("/search", "/analyze"):
+        elif url.path == "/search":
             mime = "application/json"
             try:
                 params = dict(parse_qsl(url.query, max_num_fields=8))
-                response = (
-                    run_query(self.server.index, params)
-                    if url.path == "/search"
-                    else {"tokens": analyze(params.get("text", ""))}
-                )
+                response = run_query(self.server.index, params)
             except ValueError as exc:
                 response = {"error": str(exc)}
                 status = 400
@@ -215,6 +234,9 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
             return
+        self.respond(status, mime, data)
+
+    def respond(self, status: int, mime: str, data: bytes) -> None:
         self.send_response(status)
         self.send_header("Content-Type", mime + "; charset=utf-8")
         self.send_header("Cache-Control", "no-store")

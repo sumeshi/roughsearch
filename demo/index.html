@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>トークンの可視化 · roughsearch</title>
+  <title>Tokenizer · roughsearch</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="tokens.css">
@@ -32,7 +32,7 @@
       roughsearch
     </a>
     <div class="tabs">
-      <a href="#tokens" aria-current="page"><svg><use href="#blocks"/></svg>形態素解析</a>
+      <a href="#tokens" aria-current="page"><svg><use href="#blocks"/></svg>トークナイザー</a>
       <a href="#search"><svg><use href="#glass"/></svg>文書検索</a>
     </div>
     <nav>
@@ -42,40 +42,53 @@
   </div></header>
 
   <main class="wrap">
-    <button id="engine" disabled>準備中</button>
     <div id="tokens">
-      <section class="intro">
-        <h1>トークンの可視化</h1>
-        <p>同じ文章を Sudachi の 3 つの分割モードで比較できます。</p>
-      </section>
+      <div class="title-line">
+        <h1>Tokenizer</h1>
+        <label class="select preset">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#book"/></svg>
+          例文を選ぶ
+          <select id="presets" aria-label="例文を選ぶ"><option value="" disabled selected>例文を選ぶ</option></select>
+          <svg><use href="#down"/></svg>
+        </label>
+      </div>
       <section class="editor">
-        <textarea id="sentence" aria-label="解析する文章" rows="2" maxlength="500" placeholder="解析する文章を入力" spellcheck="false">東京都で検索エンジンを作った。</textarea>
-        <button id="erase" aria-label="文章を消去"><svg><use href="#cross"/></svg></button>
-        <div class="presets"><span>例文</span><div id="presets"></div><output id="length" for="sentence"></output></div>
+        <textarea id="sentence" aria-label="解析する文章" rows="6" placeholder="テキストを入力またはペースト" spellcheck="false"></textarea>
+        <div class="edit-tools">
+          <a id="source" href="https://www.aozora.gr.jp/cards/000081/card1935.html" target="_blank" rel="noopener" hidden>宮沢賢治『ポラーノの広場』<svg><use href="#arrow"/></svg></a>
+          <button id="erase">クリア</button>
+          <button id="copy-input" aria-label="入力文をコピー" title="入力文をコピー"><svg><use href="#copy"/></svg></button>
+        </div>
       </section>
-      <section class="comparison">
-        <div class="compare-title">
-          <h2>分割結果</h2>
-          <div class="annotations" aria-label="トークンの補足表示" role="group">
-            <button aria-pressed="true" data-label="pos">品詞</button>
+      <section class="summary">
+        <div class="counts" aria-live="polite">
+          <div><span>トークン数</span><output id="count" for="sentence">–</output></div>
+          <div><span>文字数</span><output id="length" for="sentence">–</output></div>
+        </div>
+        <div class="modes" role="group" aria-label="Sudachi 分割モード">
+          <button aria-pressed="true" aria-label="A 短単位">A<span>短単位</span></button>
+          <button aria-pressed="false" aria-label="B 中単位">B<span>中単位</span></button>
+          <button aria-pressed="false" aria-label="C 長単位">C<span>長単位</span></button>
+        </div>
+      </section>
+      <section class="result" aria-label="分割結果">
+        <div class="output-tools">
+          <div class="annotations" role="group" aria-label="表示形式">
+            <button aria-pressed="true" data-label="surface">テキスト</button>
             <button aria-pressed="false" data-label="reading">読み</button>
             <button aria-pressed="false" data-label="romaji">ローマ字</button>
           </div>
+          <label class="select colors">
+            <select id="color-by" aria-label="色分け">
+              <option value="token">トークン別</option><option value="pos">品詞別</option>
+            </select>
+            <svg><use href="#down"/></svg>
+          </label>
+          <button id="copy-output" aria-label="分かち書きをコピー" title="分かち書きをコピー"><svg><use href="#copy"/></svg></button>
         </div>
-        <div class="sheet">
-          <div id="rows" aria-live="polite"></div>
-          <div class="colors">
-            <label class="select">
-              <svg class="palette" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 21a9.5 9.5 0 1 1 8-10c0 5-4 3-7 4s2 5-1 6Z"/><circle cx="7" cy="10" r="1"/><circle cx="11" cy="6.5" r="1"/><circle cx="16" cy="8" r="1"/></svg>
-              <select id="color-by" aria-label="色分け">
-                <option value="pos">品詞別</option><option value="mode">モード別</option>
-              </select>
-              <svg><use href="#down"/></svg>
-            </label>
-            <div id="legend" aria-label="強調する項目"></div>
-          </div>
-        </div>
-        <div id="inspect" aria-live="polite"></div>
+        <div id="legend" aria-label="強調する品詞" hidden></div>
+        <div id="rows" aria-label="色分けしたトークン"></div>
+        <div id="inspect" role="tooltip" hidden></div>
         <span id="notice" role="status"></span>
       </section>
     </div>
@@ -130,6 +143,7 @@
       <span id="message"></span><progress max="1" aria-label="辞書の読み込み"></progress><button id="retry" hidden>再試行</button>
     </div>
     <footer>
+      <button id="engine" disabled>準備中</button>
       <span>SudachiDict Core</span>
       <span id="version"></span>
       <a id="licenses" href="licenses.txt" hidden>ライセンス</a>
@@ -137,8 +151,10 @@
   </main>
   <dialog>
     <div class="bar"><h2>デモの使い方</h2><button aria-label="閉じる"><svg><use href="#cross"/></svg></button></div>
-    <h3>形態素解析</h3>
-    <p>A は短い単位、B は中くらいの単位、C は複合語をまとめた長い単位で表示します。色分けは品詞別とモード別を切り替えられます。語を選ぶと原形、読み、文字位置を確認できます。各行のコピーボタンで分かち書きをコピーできます。</p>
+    <h3>トークナイザー</h3>
+    <p>背景色の境目がトークンの区切りです。A は短い単位、B は中くらいの単位、C は複合語をまとめる長い単位です。色分けを「品詞別」にすると、同じ品詞の語をまとめて強調できます。</p>
+    <p>語にカーソルを合わせるかタップすると、原形・読み・文字位置を確認できます。結果欄のコピーボタンで、表示中のトークンを空白区切りでコピーできます。</p>
+    <p>入力は 2 万文字までです。改行や空白は文字数に含まれます。トークン数は Sudachi の分割結果に基づくため、言語モデルの利用量の計算には使えません。</p>
     <p id="engine-help"></p>
     <h3>文書検索</h3>
     <p>入力すると Roughsearch がサンプル文書を検索します。結果を選ぶと、一致した語の読み方や箇所を確認できます。</p>

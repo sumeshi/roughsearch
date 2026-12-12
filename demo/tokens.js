@@ -11,13 +11,11 @@ const packed = document.getElementById("packed-runtime");
 const sentence = $("#sentence"),
   rows = $("#rows"),
   engineButton = $("#engine");
-const modeLabels = ["短単位", "中単位", "長単位"];
-const modeColors = ["coral", "teal", "violet"];
 let current = [],
-  chosen,
-  label = "pos",
+  split = 0,
+  label = "surface",
   activeColor = "",
-  sequence = 0,
+  analysisController,
   debounce,
   noticeTimer;
 
@@ -111,7 +109,10 @@ function startWorker() {
 async function requestData(kind, params, signal) {
   if (!runtime) throw new Error("Not initialized");
   if (!runtime.dictionary) {
-    const response = await fetch(kind + "?" + params, { signal });
+    const response =
+      kind === "analyze"
+        ? await fetch(kind, { method: "POST", body: params.get("text"), signal })
+        : await fetch(kind + "?" + params, { signal });
     if (!response.ok) throw new Error("Local server failed");
     return response.json();
   }
@@ -152,191 +153,234 @@ function annotate([surface, lemma, normalized, pos, subpos, reading, romaji, sta
   };
 }
 
-function inspect(token, button, modeIndex) {
-  chosen = { token, modeIndex };
-  rows.querySelectorAll(".token").forEach((el) => el.setAttribute("aria-pressed", el === button));
-  const panel = $("#inspect");
-  const word = node("strong", token.surface);
-  const title = node("div", undefined, "selection");
-  title.append(
-    node("small", "モード " + "ABC"[modeIndex] + "　[" + token.start + ":" + token.end + "]"),
-    word,
-  );
-  const pos = token.pos + (token.subpos && token.subpos !== "*" ? " · " + token.subpos : "");
+const tooltip = $("#inspect");
+let inspected;
+
+function dismiss() {
+  inspected?.classList.remove("active");
+  inspected?.removeAttribute("aria-describedby");
+  inspected = null;
+  tooltip.hidden = true;
+}
+
+function inspect(el) {
+  dismiss();
+  if (!el) return;
+  inspected = el;
+  const t = current[split][el.dataset.index];
+  el.classList.add("active");
+  el.setAttribute("aria-describedby", tooltip.id);
+  const heading = node("div");
+  heading.append(node("strong", t.surface), node("small", "[" + t.start + ":" + t.end + "]"));
   const fields = [
-    ["品詞", pos],
-    ["原形", token.lemma],
-    ["正規化形", token.normalized],
-    ["読み", token.reading],
-    ["ローマ字", token.romaji],
+    ["品詞", [t.pos, t.subpos].filter((value) => value && value !== "*").join(" · ")],
+    ["原形", t.lemma],
+    ["正規化形", t.normalized],
+    ["読み", t.reading],
+    ["ローマ字", t.romaji],
   ];
-  panel.replaceChildren(
-    title,
-    ...fields.map(([label, value]) => {
-      const entry = node("div");
-      entry.append(node("small", label), node("span", value));
-      return entry;
+  tooltip.replaceChildren(
+    heading,
+    ...fields.map(([key, value]) => {
+      const row = node("div");
+      row.append(node("small", key), node("span", value));
+      return row;
     }),
   );
-  panel.hidden = false;
+  tooltip.hidden = false;
+  const rect = el.getBoundingClientRect();
+  const x = rect.left + (rect.width - tooltip.offsetWidth) / 2;
+  const above = rect.top - tooltip.offsetHeight - 10;
+  tooltip.style.left = Math.max(8, Math.min(x, innerWidth - tooltip.offsetWidth - 8)) + "px";
+  tooltip.style.top =
+    Math.max(
+      8,
+      above > 8 ? above : Math.min(rect.bottom + 10, innerHeight - tooltip.offsetHeight - 8),
+    ) + "px";
 }
+
+rows.onpointerover = (e) => {
+  if (e.pointerType === "mouse") inspect(e.target.closest(".token"));
+};
+rows.onpointerleave = (e) => {
+  if (e.pointerType === "mouse") dismiss();
+};
+rows.onclick = (e) => {
+  const el = e.target.closest(".token");
+  if (el) inspect(el);
+};
+rows.addEventListener("focusin", (e) => {
+  const el = e.target.closest(".token");
+  rows.querySelector('[tabindex="0"]').tabIndex = -1;
+  el.tabIndex = 0;
+  inspect(el);
+});
+rows.addEventListener("focusout", dismiss);
+rows.onkeydown = (e) => {
+  const el = e.target;
+  if (e.key === " " || e.key === "Enter") {
+    e.preventDefault();
+    inspect(el);
+    return;
+  }
+  if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+  e.preventDefault();
+  const next = e.key === "ArrowRight" ? el.nextElementSibling : el.previousElementSibling;
+  if (next) next.focus();
+};
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest(".token")) dismiss();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") dismiss();
+});
+window.addEventListener("scroll", () => {
+  if (inspected?.matches(":focus-visible")) {
+    const rect = inspected.getBoundingClientRect();
+    if (rect.bottom > 0 && rect.top < innerHeight) {
+      inspect(inspected);
+      return;
+    }
+  }
+  dismiss();
+});
+window.addEventListener("resize", dismiss);
 
 function emphasize() {
-  rows
-    .querySelectorAll(".token")
-    .forEach((el) =>
-      el.classList.toggle("dim", !!activeColor && el.dataset.category !== activeColor),
+  for (const el of rows.children) {
+    el.classList.toggle(
+      "dim",
+      !!activeColor && current[split][el.dataset.index].category !== activeColor,
     );
-  $("#legend")
-    .querySelectorAll("button")
-    .forEach((el) => el.setAttribute("aria-pressed", el.textContent === activeColor));
+  }
+  for (const el of $("#legend").children) {
+    el.setAttribute("aria-pressed", el.textContent === activeColor);
+  }
 }
 
-async function copyLine(line, button) {
-  const text = line.map((t) => t.surface).join(" ");
+async function copyText(text, message) {
+  clearTimeout(noticeTimer);
   try {
     await navigator.clipboard.writeText(text);
-    $("#notice").textContent = "分かち書きをコピーしました";
-    clearTimeout(noticeTimer);
+    $("#notice").textContent = message;
     noticeTimer = setTimeout(() => ($("#notice").textContent = ""), 1900);
   } catch {
     const fallback = node("textarea");
     fallback.value = text;
     fallback.readOnly = true;
-    fallback.setAttribute("aria-label", "分かち書き");
+    fallback.setAttribute("aria-label", "コピーするテキスト");
     $("#notice").replaceChildren(fallback);
     fallback.select();
-    fallback.onblur = () => {
-      fallback.remove();
-      button.focus();
-    };
+    fallback.onblur = () => fallback.remove();
   }
 }
 
-function draw(tokens, length) {
-  if (tokens) current = tokens.map((line) => line.map(annotate));
-  const grouped = $("#color-by").value === "mode";
-  $(".colors").hidden = !current[0]?.length;
-  rows.replaceChildren();
-  $("#legend").replaceChildren();
-  $("#inspect").hidden = true;
-  if (!current[0]?.length) {
-    rows.append(node("p", "文章を入力するか、例文を選んでください。", "empty"));
-    return;
-  }
-  const legend = new Map();
-  const longest = current[2].reduce((best, t) =>
-    t.end - t.start > best.end - best.start ? t : best,
-  );
-  const pick =
-    chosen && current[chosen.modeIndex]?.includes(chosen.token)
-      ? chosen
-      : { token: longest, modeIndex: 2 };
-  let initial;
-  current.forEach((line, i) => {
-    const row = node("section", undefined, "mode-row");
-    const heading = node("div", undefined, "mode-name " + modeColors[i]);
-    const name = node("div");
-    name.append(node("strong", modeLabels[i]), node("small", line.length + " 語"));
-    heading.append(node("b", "ABC"[i]), name);
-    const track = node("div", undefined, "track");
-    track.style.setProperty("--length", length);
-    // Equal columns align source positions across A, B, and C. Wrap long
-    // text and narrow screens without breaking individual words apart.
-    if (length <= 20 && label === "pos") track.classList.add("aligned");
-    for (const t of line) {
-      const color = grouped ? modeColors[i] : t.color;
-      const category = grouped ? "ABC"[i] + " " + modeLabels[i] : t.category;
-      legend.set(category, color);
-      const button = node("button", undefined, "token " + color);
-      button.style.gridColumn = t.start + 1 + " / " + (t.end + 1);
-      button.dataset.category = category;
-      button.title = t.surface + "　" + t.reading + "　" + t.category;
-      button.append(
-        node("strong", t.surface),
-        node("small", label === "pos" ? t.category : t[label]),
-      );
-      button.onclick = () => inspect(t, button, i);
-      track.append(button);
-      if (pick.token === t && i === pick.modeIndex) initial = button;
+function draw() {
+  dismiss();
+  const line = current[split] || [];
+  const byPos = $("#color-by").value === "pos";
+  const legend = $("#legend");
+  legend.hidden = !byPos || !line.length;
+  legend.replaceChildren();
+  $("#count").value = current.length ? line.length.toLocaleString("ja-JP") : "–";
+  $("#copy-output").disabled = !line.length;
+  if (!current.length) return;
+
+  // Offsets are Unicode code points. Retain spaces and line breaks between tokens.
+  const points = Array.from(sentence.value);
+  const fragment = document.createDocumentFragment();
+  const categories = new Map();
+  let last = 0;
+  line.forEach((t, index) => {
+    if (last < t.start) fragment.append(points.slice(last, t.start).join(""));
+    const el = node("span", t[label], "token");
+    el.dataset.index = index;
+    el.tabIndex = index ? -1 : 0;
+    el.setAttribute("role", "button");
+    if (byPos) {
+      el.classList.add(t.color);
+      categories.set(t.category, t.color);
     }
-    const copy = node("button", undefined, "copy-line");
-    copy.append(icon("copy"));
-    copy.title = "モード " + "ABC"[i] + " の分かち書きをコピー";
-    copy.setAttribute("aria-label", copy.title);
-    copy.onclick = () => copyLine(line, copy);
-    row.append(heading, track, copy);
-    rows.append(row);
+    fragment.append(el);
+    last = t.end;
   });
-  for (const [category, color] of legend) {
+  if (last < points.length) fragment.append(points.slice(last).join(""));
+  rows.replaceChildren(fragment);
+  rows.classList.toggle("by-token", !byPos);
+  for (const [category, color] of categories) {
     const key = node("button", category, color);
     key.title = category + "を強調";
     key.onclick = () => {
       activeColor = activeColor === category ? "" : category;
       emphasize();
     };
-    $("#legend").append(key);
+    legend.append(key);
   }
-  if (!legend.has(activeColor)) activeColor = "";
-  emphasize();
-  inspect(pick.token, initial, pick.modeIndex);
-}
-
-function refreshLabels() {
-  document
-    .querySelectorAll(".annotations button")
-    .forEach((el) => el.setAttribute("aria-pressed", el.dataset.label === label));
-  rows.querySelectorAll(".track").forEach((track, i) => {
-    track.classList.toggle("aligned", Array.from(sentence.value).length <= 20 && label === "pos");
-    track.querySelectorAll(".token small").forEach((el, j) => {
-      const t = current[i][j];
-      el.textContent = label === "pos" ? t.category : t[label];
-    });
-  });
+  if (!categories.has(activeColor)) activeColor = "";
+  if (byPos && line.length) emphasize();
 }
 
 function analyze() {
-  const key = ++sequence;
+  analysisController?.abort();
   clearTimeout(debounce);
   const text = sentence.value;
   const length = Array.from(text).length;
-  $("#length").value = length + " / 500";
-  $("#erase").hidden = !length;
+  $("#length").value = length.toLocaleString("ja-JP");
+  $("#source").hidden = text !== runtime.examples[0].text;
+  $("#erase").disabled = $("#copy-input").disabled = !length;
   const example = runtime.examples.find((e) => e.text === text);
-  $("#presets")
-    .querySelectorAll("button")
-    .forEach((el) => el.setAttribute("aria-pressed", el.textContent === example?.label));
-  chosen = undefined;
-  if (
-    !text.trim() ||
-    (example && runtime.dictionary && !engineButton.classList.contains("online"))
-  ) {
-    draw(example?.tokens || [], length);
+  if (length > runtime.maxCharacters) {
+    current = [];
+    draw();
+    rows.replaceChildren(
+      node(
+        "p",
+        runtime.maxCharacters.toLocaleString("ja-JP") + " 文字以内で入力してください。",
+        "empty",
+      ),
+    );
     return;
   }
-  if (runtime.dictionary && !engineButton.classList.contains("online")) {
-    $(".colors").hidden = true;
-    $("#inspect").hidden = true;
-    rows.replaceChildren(node("p", "辞書の準備ができたら自動で解析します。", "empty"));
+  if (!text.trim() || example) {
+    current = example ? example.tokens.map((line) => line.map(annotate)) : [[], [], []];
+    draw();
+    return;
   }
+
+  current = [];
+  draw();
+  rows.replaceChildren(node("p", "解析中…", "empty"));
+  analysisController = new AbortController();
+  const { signal } = analysisController;
   debounce = setTimeout(async () => {
     try {
-      const result = await requestData("analyze", new URLSearchParams({ text }));
-      if (key === sequence) draw(result.tokens, length);
+      const result = await requestData("analyze", new URLSearchParams({ text }), signal);
+      if (signal.aborted) return;
+      current = result.tokens.map((line) => line.map(annotate));
+      draw();
     } catch {
-      if (key !== sequence) return;
-      rows.replaceChildren(node("p", "解析できませんでした。", "empty"));
-      $(".colors").hidden = true;
-      $("#inspect").hidden = true;
+      if (!signal.aborted) rows.replaceChildren(node("p", "解析できませんでした。", "empty"));
     }
-  }, 80);
+  }, 100);
+}
+
+function buttonGroup(selector, choose) {
+  const buttons = document.querySelectorAll(selector + " button");
+  buttons.forEach((button, index) => {
+    button.onclick = () => {
+      buttons.forEach((el) => el.setAttribute("aria-pressed", el === button));
+      choose(button, index);
+      draw();
+    };
+  });
 }
 
 function switchTab() {
+  dismiss();
   const search = location.hash === "#search";
   $("#tokens").hidden = search;
   $("#search").hidden = !search;
-  document.title = (search ? "文書検索" : "トークンの可視化") + " · roughsearch";
+  document.title = (search ? "文書検索" : "Tokenizer") + " · roughsearch";
   document.querySelectorAll(".tabs a").forEach((a) => {
     if (a.hash === (search ? "#search" : "#tokens")) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
@@ -351,30 +395,26 @@ function switchTab() {
 async function boot() {
   runtime = packed ? JSON.parse(packed.textContent) : await (await fetch("runtime.json")).json();
   $("#version").textContent = "v" + runtime.version;
-  for (const e of runtime.examples) {
-    const button = node("button", e.label);
-    button.onclick = () => {
-      sentence.value = e.text;
-      analyze();
-    };
-    $("#presets").append(button);
-  }
-  $("#color-by").onchange = () => {
-    activeColor = "";
-    draw(null, Array.from(sentence.value).length);
+  sentence.value = runtime.examples[0].text;
+  const presets = $("#presets");
+  runtime.examples.forEach((example, index) => presets.add(new Option(example.label, index)));
+  presets.onchange = () => {
+    sentence.value = runtime.examples[presets.value].text;
+    presets.value = "";
+    analyze();
   };
+  $("#color-by").onchange = draw;
   sentence.oninput = analyze;
   $("#erase").onclick = () => {
     sentence.value = "";
     sentence.focus();
     analyze();
   };
-  document.querySelectorAll(".annotations button").forEach((button) => {
-    button.onclick = () => {
-      label = button.dataset.label;
-      refreshLabels();
-    };
-  });
+  $("#copy-input").onclick = () => copyText(sentence.value, "入力文をコピーしました");
+  $("#copy-output").onclick = () =>
+    copyText(current[split].map((t) => t[label]).join(" "), "分かち書きをコピーしました");
+  buttonGroup(".modes", (_, index) => (split = index));
+  buttonGroup(".annotations", (button) => (label = button.dataset.label));
   if (runtime.dictionary) {
     const size = Math.ceil(runtime.dictionary.reduce((n, p) => n + p.size, 0) / 2 ** 20);
     engineButton.textContent = packed
