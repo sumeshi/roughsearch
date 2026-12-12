@@ -105,31 +105,6 @@ impl NativeIndex {
         Ok(())
     }
 
-    // The prototype stored readings and surface forms in the same term space.
-    // Retokenize the live snapshot once, committing the format and data together.
-    fn upgrade(&self) -> PyResult<()> {
-        let snapshot = self.reader.searcher();
-        let meta = snapshot.index().load_metas().map_err(runtime_error)?;
-        match meta.payload.as_deref() {
-            Some(FORMAT) => return Ok(()),
-            Some(_) => return Err(runtime_error("unsupported roughsearch index version")),
-            None if snapshot.num_docs() == 0 => return Ok(()),
-            None => {}
-        }
-        self.write(|writer| {
-            for (ord, segment) in snapshot.segment_readers().iter().enumerate() {
-                for doc_id in segment.doc_ids_alive() {
-                    let addr = DocAddress::new(ord as u32, doc_id);
-                    let id = document_id(&snapshot, addr)?;
-                    let doc: TantivyDocument = snapshot.doc(addr).map_err(runtime_error)?;
-                    let (title, body) = self.fields.stored(&doc)?;
-                    self.upsert(writer, &id, title, body)?;
-                }
-            }
-            Ok(())
-        })
-    }
-
     fn top_docs(
         &self,
         searcher: &Searcher,
@@ -195,7 +170,16 @@ impl NativeIndex {
                 Some(path) => {
                     std::fs::create_dir_all(&path)?;
                     let dir = MmapDirectory::open(path).map_err(runtime_error)?;
-                    Index::open_or_create(dir, schema).map_err(runtime_error)?
+                    let index = Index::open_or_create(dir, schema).map_err(runtime_error)?;
+                    // The schema alone does not describe how search terms are encoded.
+                    let meta = index.load_metas().map_err(runtime_error)?;
+                    match meta.payload.as_deref() {
+                        Some(FORMAT) => index,
+                        None if meta.segments.is_empty() => index,
+                        _ => return Err(PyValueError::new_err(
+                            "incompatible index format; rebuild from source documents in a new directory",
+                        )),
+                    }
                 }
                 None => Index::create_in_ram(schema),
             };
@@ -207,14 +191,12 @@ impl NativeIndex {
                 .reload_policy(ReloadPolicy::Manual)
                 .try_into()
                 .map_err(runtime_error)?;
-            let native = Self {
+            Ok(Self {
                 fields,
                 analyzer,
                 reader,
                 writer: Mutex::new(writer),
-            };
-            native.upgrade()?;
-            Ok(native)
+            })
         })
     }
 

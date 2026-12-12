@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -74,6 +75,25 @@ def test_upserts_and_delete_are_immediately_visible_and_persistent(tmp_path):
     with Index(directory) as index:
         assert index.search_ids("current") == []
         assert index.search_ids("last") == [1]
+
+
+@pytest.mark.parametrize("payload", [None, "unknown-format"])
+def test_incompatible_index_is_rejected_without_rewriting(tmp_path, payload):
+    with Index(tmp_path) as index:
+        index.add(1, "認証")
+
+    path = tmp_path / "meta.json"
+    meta = json.loads(path.read_text())
+    if payload is None:
+        del meta["payload"]
+    else:
+        meta["payload"] = payload
+    path.write_text(json.dumps(meta))
+    before = path.read_bytes()
+
+    with pytest.raises(ValueError, match="incompatible index format"):
+        Index(tmp_path)
+    assert path.read_bytes() == before
 
 
 def test_batch_failure_does_not_leak_into_next_commit():
