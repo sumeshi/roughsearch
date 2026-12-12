@@ -1,10 +1,12 @@
 # roughsearch の Python API
 
 - [日本語の解析](#日本語の解析)
+- [文字列の照合](#文字列の照合)
 - [一時的な検索](#一時的な検索)
 - [保存と一括更新](#保存と一括更新)
 - [検索モード](#検索モード)
 - [絞り込みと検索結果](#絞り込みと検索結果)
+- [集計とページ送り](#集計とページ送り)
 - [サジェストと関連文書](#サジェストと関連文書)
 - [順位と検索理由](#順位と検索理由)
 - [辞書の選択](#辞書の選択)
@@ -43,9 +45,49 @@ Sudachi の分割モードは短単位の `"A"`、中間の `"B"`、複合語を
 
 `OAuth2`、`C++`、`Node.js`、`HTTP/2` などの識別子は一語として扱います。品詞は「名詞」、細分類は「識別子」とし、英語の文法上の品詞判定は行いません。検索用の語は全角・半角と大文字・小文字を正規化します。`keywords()` は名詞、動詞、形容詞、識別子から「方法」「教える」「how」「the」などの一般語を除きます。
 
+### 読み・原形・文章の加工
+
+```python
+import roughsearch as rs
+
+assert rs.normalize("Ｐｙｔｈｏｎ ｺｰﾋｰ") == "python コーヒー"
+assert rs.hiragana("東京都") == "とうきょうと"
+assert rs.katakana("とうきょうと") == "トウキョウト"
+assert rs.lemmas("昨日食べました") == ["昨日", "食べる"]
+assert rs.sentences("今日は晴れ。明日は雨。") == ["今日は晴れ。", "明日は雨。"]
+assert rs.furigana("住んでいます") == "<ruby>住<rt>す</rt></ruby>んでいます"
+assert rs.similarity("株式会社山田商店", "山田商店株式会社") == 1.0
+```
+
+- `normalize` は NFKC 正規化と小文字化を行います。`hiragana` と `katakana` は識別子や記号の表記を残します。
+- `lemmas` は名詞・形容詞・形状詞・副詞・動詞の辞書形を返します。`sentences` は句点、疑問符、感嘆符、英文の末尾のピリオド、改行で簡易分割します。略語や引用文では余分に分割する場合があります。
+- `furigana` は原文をエスケープした HTML を返します。読みと共通の送り仮名をルビの外に置きます。
+- `similarity` は正規化した内容語の出現回数からコサイン類似度を計算します。語順は問わず、片方に内容語がなければ 0 です。文の意味や肯定・否定の違いは判定しません。
+
+## 文字列の照合
+
+```python
+import roughsearch as rs
+
+line = "🍣 OAuth2の認証について"
+assert rs.match("にんしょう", line)
+assert rs.score("認証", line) > rs.score("にんしょう", line) > 0
+assert rs.highlight("にんしょう", line) == "🍣 OAuth2の<mark>認証</mark>について"
+
+matcher = rs.compile("にんしょう")
+assert list(filter(matcher.match, ["認証", "承認"])) == ["認証"]
+match, = matcher.matches(line)
+assert line[match.start:match.end] == "認証"
+assert matcher.highlight("A < B") == "A &lt; B"
+```
+
+`rs.compile(query, *, mode="prefix", fuzzy=False, variants=True, dictionary="core", user_dict=None)` は検索語の解析結果を保持する `Matcher` を返します。`match(text)`、`score(text)`、`matches(text)`、`highlight(text)` を呼び出せます。単発なら `rs.match(query, text)`、`rs.score(query, text)`、`rs.highlight(query, text)` に同じ検索オプションを渡せます。
+
+これらは索引を作らずに1文字列を照合します。スコアは一致の種類、語数、語順・近さで決まります。頻度やフィールドの重みを使う `Index` とは尺度が異なります。`natural` では入力内の頻度順で最大32語を選びます。不一致のスコアは 0 です。`highlight` は一致しなかった場合も全文をエスケープします。
+
 ## 一時的な検索
 
-`rs.search(query, documents, *, fields=None, limit=20, offset=0, mode="prefix", fuzzy=False)` は一時的に索引を作り、元の要素をスコア順に返します。文字列のリストや辞書のジェネレーターを渡せます。
+`rs.search(query, documents, *, fields=None, limit=20, offset=0, mode="prefix", fuzzy=False, variants=True)` は一時的に索引を作り、元の要素をスコア順に返します。文字列のリストや辞書のジェネレーターを渡せます。
 
 ```python
 import roughsearch as rs
@@ -76,12 +118,35 @@ with Index("articles.index") as writer:
 ```
 
 - ID は空でない文字列か整数です。`1` と `"1"` は別の ID です。
-- `add(id, body, *, title="", metadata=None)` と `upsert` は、同じ ID のタイトル、本文、メタデータをすべて置き換えます。`delete(id)` は未登録の ID にも使えます。
-- `upsert_many(documents, *, batch_size=1000)` は `(id, body)`、`(id, title, body)`、`(id, title, body, metadata)` を順に読み込みます。同じ ID では最後の登録が残ります。
+- `add(id, body, *, title="", metadata=None, tags=())` と `upsert` は、同じ ID のタイトル、本文、タグ、メタデータをすべて置き換えます。`delete(id)` は未登録の ID にも使えます。
+- `upsert_many(documents, *, batch_size=1000)` は `(id, body)`、`(id, title, body)`、`(id, title, body, metadata)`、`(id, title, body, metadata, tags)` を順に読み込みます。同じ ID では最後の登録が残ります。
 - 途中で失敗しても、確定済みのバッチは残ります。`batch_size=None` は入力全体をメモリに展開し、一括で確定するか全件を取り消します。
 - 同じディレクトリには書き込み可能なインスタンスを1つ、`read_only=True` の読み手を複数開けます。各プロセスで個別に開き、読み手の `reload()` で最新の確定内容を反映します。読み取り専用の配置にも、隠しファイル `.tantivy-meta.lock` を含むディレクトリ全体を使ってください。
 
-**旧試作版からの切り替え**　保存形式やシステム辞書の種類・版、ユーザー辞書の内容が異なると `ValueError` を返します。自動移行は行いません。元の文書から新しいディレクトリに再登録してください。DuckDB 版の `.duckdb` ファイルは [専用クライアント](duckdb-ja.md) で開きます。
+### 差分同期と統計
+
+```python
+import roughsearch as rs
+
+with rs.Index(weights={"title": 2, "tags": 1.5, "body": 1}) as index:
+    index.add("old", "旧版")
+    docs = [("new", "API ガイド", "認証の手順", {"rev": 1}, ["Python", "SDK"])]
+    changes = index.sync(docs, deleted_ids=["old"])
+    assert (changes.added, changes.updated, changes.deleted) == (1, 0, 1)
+    assert index.sync(docs).unchanged == 1
+    assert index.search("python")[0].tags == ("Python", "SDK")
+    stats = index.stats()
+    assert stats.documents == 1 and stats.vocabulary > 0
+    print(stats.size_bytes, stats.segments)
+```
+
+`sync(documents, *, deleted_ids=(), prune=False)` は入力をメモリ上に展開し、登録済みの内容と比較します。新規・変更・明示的な削除を1回の書き込みで反映します。同一 ID の重複はエラーになり、全体を取り消します。大規模な初期登録は `upsert_many`、以後は更新のあった行を `sync` に渡す方法が向いています。
+
+**全件同期**　`prune=True` は入力にない既存文書をすべて削除します。空の入力の場合も同様です。元データの全件を渡す場合に限って指定してください。
+
+`stats()` は有効な文書数、異なる単語の総数、セグメント数、Tantivy が報告するセグメントの使用バイト数を返します。語彙には読みや N-gram を含めません。単語辞書を走査するため、検索ごとの呼び出しは避けてください。
+
+**旧版からの切り替え**　0.2.0a2 で保存形式を変更しました。保存形式やシステム辞書の種類・版、ユーザー辞書の内容が異なると `ValueError` を返します。自動移行は行いません。元の文書から新しいディレクトリに再登録してください。DuckDB 版の `.duckdb` ファイルは [専用クライアント](duckdb-ja.md) で開きます。
 
 ## 検索モード
 
@@ -121,6 +186,25 @@ with Index() as index:
 
 `synonyms(mapping)` はそのインスタンスの検索用の同義語を置き換えます。展開は指定方向に1段だけ行い、保存済みの索引には影響しません。複数語の置換先では全語を要求します。`phrase` のフレーズ自体には同義語を展開しません。
 
+### 読みと表記ゆれ
+
+```python
+import roughsearch as rs
+
+with rs.Index() as index:
+    index.upsert_many([(1, "認証トークン"), (2, "佐藤太郎"), (3, "東京都渋谷区"), (4, "Python API")])
+    for q in ("にんsh", "ninnsyou", "にんしょうと", "ninshoutookun"):
+        assert index.search_ids(q) == [1]
+    assert index.suggest("さとうたろ") == ["佐藤太郎"]
+    assert index.search_ids("とうきょうとしぶやく") == [3]
+    assert index.search_ids("tokyo") == [3]
+    assert index.search_ids("パイソン えーぴーあい") == [4]
+```
+
+隣接する読みを最大8語、カナの UTF-8 表現で192バイトまで連結します。空白・句読点・対象外の助詞・フィールドの境界を越えません。人名・地名の読みは Sudachi の辞書に依存します。固有の読みはユーザー辞書で指定できます。
+
+`variants=True` は `ninsyou`、`ninnshou`、`tokyo`、かなに続く未確定の英字、一部の異体字、`Python` や `API` など[登録済みの英語名](../rust/variants.rs)のカナ読みを検索候補に加えます。長音の省略などで別の語にも一致する場合があります。`Index(variants=False)` で追加の展開と漢字から同音語への照合を無効にできます。通常のかな・ローマ字検索と読みの連結は有効です。設定を変えても索引の再作成は不要です。
+
 ## 絞り込みと検索結果
 
 ```python
@@ -138,9 +222,37 @@ with Index() as index:
 
 `filters` はすべてのキーと値が一致する文書に対象を絞ります。スコアには加算せず、上位件数を決める前に適用します。キーは空でない文字列、値は文字列、整数、有限の浮動小数点数、真偽値、`None` です。`1`、`"1"`、`True` は区別します。未登録のキーは `None` にも一致しません。
 
-- `search(query, limit=20, *, offset=0, mode="prefix", filters=None, fuzzy=False)` は `Hit` のリストを返します。`id`、`score`、`title`、`snippet`、`metadata` を参照できます。抜粋は原文を HTML エスケープし、該当箇所を `<mark>` で囲みます。タイトルとメタデータは元の値です。
+- `search(query, limit=20, *, offset=0, mode="prefix", filters=None, fuzzy=False)` は `Hit` のリストを返します。`id`、`score`、`title`、`tags`、`snippet`、`metadata`、`matches` を参照できます。抜粋は原文を HTML エスケープし、該当箇所を `<mark>` で囲みます。タイトルとメタデータは元の値です。
 - `search_ids()` は同じ条件と順位で ID だけを返し、本文の取得と抜粋の生成を省きます。
 - `count(query, *, mode="prefix", filters=None, fuzzy=False)` はページ分割前の総件数を返します。
+
+数値と ISO 形式の日付文字列（`YYYY-MM-DD`）には `gt`、`gte`、`lt`、`lte` を使えます。下限・上限はそれぞれ1個までです。整数と小数は同じ数値として比較し、真偽値や数値に見える文字列は除外します。日付と数値の混在や逆転した範囲はエラーです。`filters` を受け取る各 API で共通です。
+
+## 集計とページ送り
+
+```python
+import roughsearch as rs
+
+with rs.Index() as index:
+    index.upsert_many([
+        (1, "ワイヤレスイヤホン", "通勤用", {"brand": "A", "price": 9000, "date": "2026-01-20"}),
+        (2, "ワイヤレスイヤホン", "運動用", {"brand": "B", "price": 8000, "date": "2026-02-01"}),
+        (3, "ワイヤレスイヤホン", "防水", {"brand": "B", "price": 12000, "date": "2026-02-02"}),
+    ])
+    filters = {"price": {"lte": 10000}, "date": {"gte": "2026-01-01"}}
+    page = index.search_page("ワイヤレスイヤホン", limit=1, filters=filters, facets=["brand"])
+    assert page.total == 2 and page.facets == {"brand": {"A": 1, "B": 1}}
+    assert page.next_cursor
+    more = index.search_page("ワイヤレスイヤホン", limit=1, filters=filters, cursor=page.next_cursor)
+    assert more.next_cursor is None and more.hits[0].id != page.hits[0].id
+    grouped = index.search_page("ワイヤレスイヤホン", group_by="brand")
+    assert grouped.total == 3 and grouped.group_count == len(grouped.hits) == 2
+```
+
+- `search_page` は一致した全件を走査し、ページ内の文書だけを読み出して抜粋を作ります。上位だけが必要なら `search` や `search_ids` が使えます。
+- `total` と `facets` はフィルター適用後、グループ化・ページ分割前の文書数に基づきます。欠けたキーは集計しません。集計値は Python の辞書キーなので `1` と `True` などは合算されます。同じ項目では型をそろえてください。
+- `group_by="article_id"` で各記事の最高得点の文書を1件ずつ返します。キーのない文書は個別に残します。`group_count` はグループ化後の総件数です。
+- 次ページには同じ検索語・モード・絞り込み・グループ・検索設定と `cursor=page.next_cursor` を渡します。末尾のカーソルは `None` です。更新・セグメントの統合で参照先が変わった場合や、条件が異なる場合は `ValueError` になるため先頭から検索し直してください。
 
 ## サジェストと関連文書
 
@@ -157,15 +269,15 @@ with Index() as index:
     assert reason.matches[0].kind == "reading_prefix"
 ```
 
-`suggest(prefix, limit=10, *, filters=None)` は、表記、かな、ローマ字のいずれかで始まる語の原文表記を、該当する文書数の多い順に返します。入力は1語です。削除した文書や絞り込み条件から外れた文書は集計しません。
+`suggest(prefix, limit=10, *, filters=None)` は、表記、かな、ローマ字のいずれかで始まる語の原文表記を、該当する文書数の多い順に返します。通常の単語候補を優先し、見つからない場合は連続した読みと表記ゆれの候補を返します。削除した文書や絞り込み条件から外れた文書は集計しません。
 
-`similar(document_id, limit=10, *, offset=0, filters=None)` はタイトルを2回、本文を1回数えて重要語を選び、共通の語や読みを持つ文書を検索します。元の文書は除外します。存在しない ID は `KeyError` になります。`filters` は返す文書に適用します。
+`similar(document_id, limit=10, *, offset=0, filters=None)` はタイトルを2回、本文とタグを各1回数えて重要語を選び、共通の語や読みを持つ文書を検索します。元の文書は除外します。存在しない ID は `KeyError` になります。`filters` は返す文書に適用します。
 
-`natural` と `similar` は頻度順の先頭256語を候補にし、出現頻度と文書頻度に基づく重みが高い32語までを使います。文書頻度はタイトルと本文の件数の合計を文書数で上限処理した近似値です。外部 API の呼び出しはありません。
+`natural` と `similar` は頻度順の先頭256語を候補にし、出現頻度と文書頻度に基づく重みが高い32語までを使います。文書頻度はタイトル・本文・タグの件数の合計を文書数で上限処理した近似値です。外部 API の呼び出しはありません。
 
 ## 順位と検索理由
 
-`explain(query, id, *, mode="prefix", filters=None, fuzzy=False)` は該当文書の `score` と `matches` を返します。各一致には `field`（タイトルか本文）、`kind`（一致の種類）、`term`（照合語）、`text`（原文表記）が入ります。該当しなければ `None` です。
+`explain(query, id, *, mode="prefix", filters=None, fuzzy=False)` は該当文書の `score` と `matches` を返します。各一致には `field`（`title`、`body`、`tags`）、`kind`（一致の種類）、`term`（照合語）、`text`（原文表記）が入ります。該当しなければ `None` です。`hit.matches` でも同じ一致箇所を取得できます。`start` と `end` はフィールドごとの文字位置で、`original[m.start:m.end] == m.text` です。タグの原文は `"\n".join(hit.tags)` です。JavaScript で扱うときは `Array.from(text)` でコードポイント単位にします。
 
 `nin` を入力した場合の例です。
 
@@ -178,7 +290,8 @@ with Index() as index:
 | 原文の部分一致 | `partial` | winning | 1 |
 | タイプミス | `fuzzy` | pin | 0.5 |
 
-- タイトルは本文の1.2倍です。Tantivy の [DisjunctionMaxQuery](https://docs.rs/tantivy/0.27.0/tantivy/query/struct.DisjunctionMaxQuery.html) で、単語と読みの最も強い一致に他の一致の合計の15%を加えます。フレーズは位置情報付きの BM25 で評価します。
+- `variant`（表記ゆれ）は1.6点、`variant_prefix` は0.8点が基準です。語順の一致と近さは、検索対象を変えずに加点します。512バイト以内の検索で2〜16語なら、活用や助動詞を残した連続一致に最大8点を加えます。「ログインできる」「ログインできません」などは直前の語と肯定・否定を組み合わせて評価します。否定の意味を文全体から推論する機能はありません。
+- フィールドの重みは `Index(weights={"title": 1.2, "body": 1.0, "tags": 1.1})` が既定です。各値は0より大きく1000以下で、指定した項目だけを変更できます。Tantivy の [DisjunctionMaxQuery](https://docs.rs/tantivy/0.27.0/tantivy/query/struct.DisjunctionMaxQuery.html) で、単語と読みの最も強い一致に他の一致の合計の15%を加えます。フレーズは位置情報付きの BM25 で評価します。
 - 単語と読みの完全一致、6文字までの前方一致、部分一致には BM25 で出現頻度や文書長を反映します。調整幅は基準点の10%以内です。7文字以上の前方一致は語彙の範囲検索を使います。
 - 前方一致は日本語1文字、英数字・ローマ字2文字からです。部分一致用の N-gram は漢字1文字、日本語を含む2〜4文字、ASCII 3〜4文字を登録します。「証ト」で「認証トークン」を検索できます。
 - 同義語（`synonym`）は置換先の語の平均点を0.75倍します。単語、部分一致、タイプミス、同義語の同じ候補への重複加点は抑えます。スコアは同じクエリ内で比較してください。
@@ -221,10 +334,14 @@ uv run --locked pytest
 uv run --locked pytest tests/test_relevance.py
 uv run --locked python benchmarks/measure.py --documents 10000 --repeat 30
 uv run --locked python benchmarks/compare.py
+uv run --locked python benchmarks/matcher.py
+uv run --locked --no-dev python demo/server.py
 uv build -C 'build-args=--compatibility pypi --locked'
 ```
 
 [検索精度のテストデータ](../benchmarks/relevance.json) は小規模な日英混在の文書と、期待する上位集合・順位条件の組み合わせです。テストでは ID、抜粋付き検索、総件数の整合性も確認します。
+
+`matcher.py` は短文10件の単発照合・コンパイル済み照合・一時索引での順位付き検索を比べます。[デモ](../demo/server.py) は `127.0.0.1:8765` に起動します。ポートは `--port` で指定できます。
 
 `measure.py` は一時ディレクトリに合成文書を登録し、登録速度、ディスク使用量、プロセスの RSS（約10ミリ秒間隔のサンプリング）、ウォームアップ後の検索時間の中央値と95パーセンタイルを JSON で出力します。検索は上位10件です。`--dictionary` と `--batch-size` で実行条件を変えられます。
 

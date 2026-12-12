@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>検索デモ · roughsearch</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="glass" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7.5"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M5 5h14v14"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></symbol>
+    <symbol id="stack" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M14 2H5v20h14V7l-5-5v5h5M9 12h6m-6 4h5"/></symbol>
+    <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10 0 5-5-5-5m-3-4-4 18"/></symbol>
+    <symbol id="question" viewBox="0 0 24 24"><path d="M9 9a3 3 0 1 1 4 3q-1 0-1 2m0 3h.01M3 21l1-5a10 10 0 1 1 4 4z"/></symbol>
+    <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 7 0 0 1 16 0"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></symbol>
+    <symbol id="timer" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6l4 2"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  </svg>
+  <header><div class="wrap bar">
+    <a class="brand" href="/" aria-label="roughsearch ホーム">
+      <svg viewBox="0 0 36 36" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="3.8" stroke-linecap="round"><circle cx="15" cy="15" r="12"/><path d="M24 24l9 9M8 17l5-5 4 4 5-5"/></g></svg>
+      roughsearch
+    </a>
+    <span id="version"></span>
+    <nav>
+      <button id="help"><svg><use href="#book"/></svg>使い方</button>
+      <a href="https://github.com/sumeshi/roughsearch" target="_blank" rel="noopener">GitHub <svg><use href="#arrow"/></svg></a>
+    </nav>
+  </div></header>
+
+  <main class="wrap">
+    <section class="hero">
+      <div class="eyebrow">PLAYGROUND</div>
+      <h1>検索デモ</h1>
+      <p><span id="size"></span>件の文書を日本語・英語・ローマ字で検索できます。</p>
+    </section>
+    <form role="search">
+      <svg class="lens"><use href="#glass"/></svg>
+      <input id="query" type="search" maxlength="100" value="にんしょう" aria-label="検索語" placeholder="検索語を入力" autocomplete="off" spellcheck="false">
+      <button type="button" id="clear" aria-label="入力を消去"><svg><use href="#cross"/></svg></button>
+      <label class="select">
+        <select id="mode" aria-label="検索モード">
+          <option value="prefix">前方一致</option><option value="all">全語一致</option>
+          <option value="any">いずれか</option><option value="natural">自然文</option>
+          <option value="phrase">フレーズ</option>
+        </select>
+        <svg><use href="#down"/></svg>
+      </label>
+    </form>
+    <div class="examples"><span>入力例</span><div id="examples"></div></div>
+    <div class="grid">
+      <section class="results">
+        <div class="tools">
+          <h2>検索結果 <span id="total" aria-live="polite"></span></h2>
+          <span class="time"><svg><use href="#timer"/></svg><span id="ms"></span></span>
+          <label class="select">
+            <select id="category" aria-label="カテゴリー"><option value="">すべて</option></select>
+            <svg><use href="#down"/></svg>
+          </label>
+          <label class="check"><input type="checkbox" id="fuzzy"><span></span>あいまい検索</label>
+        </div>
+        <div id="hits"></div>
+        <div class="paging" hidden><button id="prev">← 前へ</button><span id="range"></span><button id="next">次へ →</button></div>
+      </section>
+      <aside>
+        <div class="panel">
+          <h2><svg><use href="#stack"/></svg>一致の詳細</h2>
+          <div id="detail"></div>
+          <div class="suggest"><h3>入力候補</h3><div id="suggestions"></div></div>
+        </div>
+        <div class="sample">
+          <div><span><svg><use href="#code"/></svg>Python</span><button id="copy" aria-label="コードをコピー"><svg><use href="#copy"/></svg></button></div>
+          <pre><code id="python"></code></pre>
+        </div>
+      </aside>
+    </div>
+  </main>
+  <dialog>
+    <div class="bar"><h2>デモの使い方</h2><button aria-label="閉じる"><svg><use href="#cross"/></svg></button></div>
+    <p>入力すると Roughsearch がサンプル文書を検索します。結果を選ぶと、一致した語の読み方や箇所を確認できます。</p>
+    <dl>
+      <dt>前方一致</dt><dd>最後の語を入力途中のまま検索します。</dd>
+      <dt>全語一致</dt><dd>すべての語を含む文書を探します。</dd>
+      <dt>いずれか</dt><dd>どれか一語が一致すると表示します。</dd>
+      <dt>自然文</dt><dd>文章から重要な語を抽出します。</dd>
+      <dt>フレーズ</dt><dd>語が同じ順番で隣り合う文書を探します。</dd>
+    </dl>
+    <p>あいまい検索では、3 文字以上の語の 1 文字の誤りを許容します。スコアは同じ検索結果の中で比較してください。所要時間はサーバー側の検索処理のみです。</p>
+  </dialog>
+</body>
+</html>

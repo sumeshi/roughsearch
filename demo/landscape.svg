@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 695 165" fill="none">
+  <defs>
+    <pattern id="dots" width="11" height="11" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r=".85" fill="#c2b7a5"/></pattern>
+    <linearGradient id="sun" x2="0" y2="1"><stop stop-color="#ff6b37"/><stop offset="1" stop-color="#ffb178"/></linearGradient>
+    <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".39" stop-color="white"/><stop offset=".88" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
+    <mask id="edges"><rect width="695" height="165" fill="url(#fade)"/></mask>
+  </defs>
+  <g mask="url(#edges)">
+    <path fill="url(#dots)" d="M40 20h640v140H40z" opacity=".52"/>
+    <circle cx="464" cy="80" r="55" fill="url(#sun)"/>
+    <g stroke="#da662b" stroke-width="1" opacity=".77">
+    <path fill="#faf9f5" stroke="none" d="M0 139 Q90 55 198 118 T375 104 Q518 -4 695 110 V165H0Z"/>
+    <path d="M0 139 Q90 55 198 118 T375 104 Q518 -4 695 110"/>
+    <path d="M0 143 Q90 59 198 121 T375 109 Q518 2 695 114"/>
+    <path d="M0 147 Q90 63 198 124 T375 114 Q518 8 695 118"/>
+    <path d="M0 151 Q90 67 198 127 T375 119 Q518 14 695 122"/>
+    <path d="M0 155 Q90 71 198 130 T375 124 Q518 20 695 126"/>
+    <path d="M0 159 Q90 75 198 133 T375 129 Q518 26 695 130"/>
+    <path d="M0 163 Q90 79 198 136 T375 134 Q518 32 695 134"/>
+    <path d="M0 167 Q90 83 198 139 T375 139 Q518 38 695 138"/>
+    <path d="M0 171 Q90 87 198 142 T375 144 Q518 44 695 142"/>
+    <path d="M0 175 Q90 91 198 145 T375 149 Q518 50 695 146"/>
+    <path d="M0 179 Q90 95 198 148 T375 154 Q518 56 695 150"/>
+    <path d="M0 183 Q90 99 198 151 T375 159 Q518 62 695 154"/>
+    <path d="M0 187 Q90 103 198 154 T375 164 Q518 68 695 158"/>
+    <path d="M0 191 Q90 107 198 157 T375 169 Q518 74 695 162"/>
+    <path d="M0 195 Q90 111 198 160 T375 174 Q518 80 695 166"/>
+    <path d="M0 199 Q90 115 198 163 T375 179 Q518 86 695 170"/>
+    </g>
+    <path fill="#faf9f5" d="M110 168 C224 165 282 36 391 108 S565 102 695 58V165Z"/>
+    <g stroke="#9b573b" stroke-width="1.1">
+    <path d="M110 168 C224 165 282 36 391 108 S565 102 695 58"/>
+    <path d="M110 172 C224 172 282 41 391 111 S565 106 695 64"/>
+    <path d="M110 176 C224 179 282 46 391 114 S565 110 695 70"/>
+    <path d="M110 180 C224 186 282 51 391 117 S565 114 695 76"/>
+    <path d="M110 184 C224 193 282 56 391 120 S565 118 695 82"/>
+    <path d="M110 188 C224 200 282 61 391 123 S565 122 695 88"/>
+    <path d="M110 192 C224 207 282 66 391 126 S565 126 695 94"/>
+    <path d="M110 196 C224 214 282 71 391 129 S565 130 695 100"/>
+    <path d="M110 200 C224 221 282 76 391 132 S565 134 695 106"/>
+    <path d="M110 204 C224 228 282 81 391 135 S565 138 695 112"/>
+    <path d="M110 208 C224 235 282 86 391 138 S565 142 695 118"/>
+    <path d="M110 212 C224 242 282 91 391 141 S565 146 695 124"/>
+    <path d="M110 216 C224 249 282 96 391 144 S565 150 695 130"/>
+    <path d="M110 220 C224 256 282 101 391 147 S565 154 695 136"/>
+    </g>
+    <path d="M234 59q6-1 11 4 3-7 10-8m25-16q8 0 15 7 4-9 13-11m17 28q5-1 9 3 3-6 8-6" stroke="#493a32" stroke-width="1.8" stroke-linecap="round"/>
+  </g>
+</svg>

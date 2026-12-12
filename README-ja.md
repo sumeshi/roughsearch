@@ -6,6 +6,22 @@
 
 Roughsearch は日本語と英語が混在する文書を検索する Python ライブラリです。Rust 拡張で Tantivy と Sudachi.rs を使い、Python プロセス内で解析と検索を行います。
 
+## 文字列を照合する
+
+```python
+import roughsearch as rs
+
+text = "OAuth2の認証について"
+assert rs.match("にんしょう", text)
+assert rs.highlight("ninshou", text) == "OAuth2の<mark>認証</mark>について"
+
+matcher = rs.compile("さとうたろう")
+names = ["佐藤太郎", "山田花子"]
+assert list(filter(matcher.match, names)) == ["佐藤太郎"]
+```
+
+`rs.match()` は1件ずつ照合します。同じ検索語を何度も使うときは `rs.compile()` で解析結果を再利用できます。`matcher.score(text)` は一致の強さを、`matcher.matches(text)` は原文の一致箇所を返します。
+
 ## テキストを解析する、リストを検索する
 
 ```python
@@ -56,7 +72,26 @@ with Index() as index:
 | 文章から重要語を抽出して検索 | `mode="natural"` |
 | 語順と隣接を指定 | `mode="phrase"` |
 | タイプミスを許容 | `index.search("pyhton", fuzzy=True)` |
+| 複数語にまたがる読み | `index.search("にんしょうとーくん")` |
+| 画面上で強調する文字位置 | `hit.matches[0].start`、`hit.matches[0].end` |
+| データベースの変更を反映 | `index.sync(documents, deleted_ids=[3])` |
 | 関連文書、検索理由 | `index.similar(1)`、`index.explain("認証", 1)` |
+
+## 価格で絞り込み、ブランド別に件数を集計する
+
+```python
+import roughsearch as rs
+
+with rs.Index(weights={"title": 2.0}) as index:
+    index.add(1, "通勤用", title="ワイヤレスイヤホン", metadata={"brand": "A", "price": 8900})
+    index.add(2, "運動用", title="ワイヤレスイヤホン", metadata={"brand": "B", "price": 12500})
+    page = index.search_page(
+        "ワイヤレスイヤホン", filters={"price": {"lte": 10000}}, facets=["brand"]
+    )
+    assert page.total == 1 and page.facets["brand"] == {"A": 1}
+```
+
+`search_page()` は `group_by` で同じ記事の結果をまとめ、`next_cursor` で続きを取得できます。[Python API](docs/index.md) に日付の指定方法、検索順位、差分同期の例があります。
 
 ## 開発版を試す
 
@@ -65,6 +100,10 @@ Python 3.11 以上が必要です。`develop` のソースからビルドする�
 ```sh
 uv run --locked --no-dev python
 ```
+
+[検索デモ](demo/server.py)（[画面例](docs/playground.png)）は `uv run --locked --no-dev python demo/server.py` で起動します。[http://127.0.0.1:8765](http://127.0.0.1:8765) で「認証」「にんしょう」「ninshou」を入力し、同じ文書のスコアと一致箇所を比較できます。
+
+0.2.0a2 で保存形式を変更しました。旧版のインデックスを使う場合は、元の文書を新しいディレクトリに再登録してください。
 
 標準の辞書は SudachiDict Core です。Small、Full、ユーザー辞書の指定方法と、既存データからの再登録については [Python API](docs/index.md) を参照してください。DuckDB 版のクライアントと CLI、HTTP API は [追加オプション](docs/duckdb-ja.md) です。
 

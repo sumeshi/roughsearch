@@ -6,6 +6,22 @@
 
 Roughsearch is a Python library for searching Japanese and English text in the same index. A Rust extension runs Tantivy and Sudachi.rs in the Python process.
 
+## Match one string at a time
+
+```python
+import roughsearch as rs
+
+text = "OAuth2の認証について"
+assert rs.match("にんしょう", text)
+assert rs.highlight("ninshou", text) == "OAuth2の<mark>認証</mark>について"
+
+matcher = rs.compile("さとうたろう")
+names = ["佐藤太郎", "山田花子"]
+assert list(filter(matcher.match, names)) == ["佐藤太郎"]
+```
+
+Use `rs.match()` for one string or `rs.compile()` to reuse a query across many strings. The matcher also provides `score(text)` and `matches(text)` with character offsets. These calls require no index.
+
 ## Analyze text and search Python objects
 
 ```python
@@ -57,7 +73,26 @@ The final word can match a prefix, including a kana or romaji reading. For `認`
 | Match adjacent tokens in order | `mode="phrase"` |
 | Allow a typo | `index.search("pyhton", fuzzy=True)` |
 | Find related documents | `index.similar(1)` |
+| Match a reading across word boundaries | `index.search("にんしょうとーくん")` |
+| Locate matches in the original text | `hit.matches[0].start`, `hit.matches[0].end` |
+| Apply a database delta | `index.sync(documents, deleted_ids=[3])` |
 | Inspect why a result matched | `index.explain("認証", 1)` |
+
+## Filter by price and count matching products by brand
+
+```python
+import roughsearch as rs
+
+with rs.Index(weights={"title": 2.0}) as index:
+    index.add(1, "For commuting", title="Wireless earbuds", metadata={"brand": "A", "price": 89})
+    index.add(2, "For running", title="Wireless earbuds", metadata={"brand": "B", "price": 125})
+    page = index.search_page(
+        "wireless earbuds", filters={"price": {"lte": 100}}, facets=["brand"]
+    )
+    assert page.total == 1 and page.facets["brand"] == {"A": 1}
+```
+
+Use `group_by` to keep one hit per article and pass `page.next_cursor` as `cursor` to fetch the next page.
 
 ## Try the development version
 
@@ -67,7 +102,9 @@ Roughsearch requires Python 3.11+. To build the `develop` branch from this check
 uv run --locked --no-dev python
 ```
 
-The default dictionary is SudachiDict Core. Install the `small` or `full` extra and pass `dictionary="small"` or `dictionary="full"` to select another dictionary. A CSV file or compiled Sudachi user dictionary can be supplied with `user_dict=`. Rebuild older indexes from their source documents in a new directory.
+Run the [interactive demo](demo/server.py) ([screenshot](docs/playground.png)) with `uv run --locked --no-dev python demo/server.py`. Open [http://127.0.0.1:8765](http://127.0.0.1:8765) to compare scores and highlighted matches for `認証`, `にんしょう` and `ninshou`.
+
+The default dictionary is SudachiDict Core. Install the `small` or `full` extra and pass `dictionary="small"` or `dictionary="full"` to select another dictionary. A CSV file or compiled Sudachi user dictionary can be supplied with `user_dict=`. The storage format changed in 0.2.0a2. Rebuild older indexes from their source documents in a new directory.
 
 See the [Python API guide (Japanese)](docs/index.md) for ranking, filters, bulk writes and concurrent readers. The [DuckDB client, CLI and HTTP API](docs/duckdb.md) are available with the `duckdb` extra.
 
