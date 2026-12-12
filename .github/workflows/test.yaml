@@ -25,5 +25,18 @@ jobs:
       - name: Install uv
         run: pip install uv
 
+      - name: Check the default install
+        run: |
+          uv run --locked --no-dev python - <<'PY'
+          from importlib.util import find_spec
+          from roughsearch import Index
+
+          for module in ("duckdb", "fastapi", "httpx"):
+              assert find_spec(module) is None, module
+          with Index() as index:
+              index.add(1, "OAuth認証")
+              assert index.search_ids("oauth にんしょ") == [1]
+          PY
+
       - name: Run Tests
-        run: uv run pytest
+        run: uv run --locked pytest

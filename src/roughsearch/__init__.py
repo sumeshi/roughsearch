@@ -4,8 +4,8 @@ from typing import TYPE_CHECKING
 from roughsearch.index import Hit, Index
 
 if TYPE_CHECKING:
-    from roughsearch.client import HttpClient, RoughSearchClient
-    from roughsearch.core import Client, RoughSearch
+    from roughsearch.client import HttpClient as HttpClient
+    from roughsearch.core import Client as Client
 
 try:
     __version__ = version("roughsearch")
@@ -14,26 +14,21 @@ except PackageNotFoundError:  # pragma: no cover - editable/dev checkout
 
 
 def __getattr__(name: str):
-    # Index users need neither the DuckDB engine nor the HTTP client at import time.
-    if name in {"Client", "RoughSearch"}:
-        from roughsearch import core
+    # Import the optional clients only when requested.
+    try:
+        if name == "Client":
+            from roughsearch.core import Client
 
-        return getattr(core, name)
-    if name in {"HttpClient", "RoughSearchClient"}:
-        try:
-            from roughsearch import client
-        except ModuleNotFoundError:  # pragma: no cover - optional runtime dependency
-            return None
-        return getattr(client, name)
+            return Client
+        if name == "HttpClient":
+            from roughsearch.client import HttpClient
+
+            return HttpClient
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"duckdb", "httpx", "pydantic"}:
+            raise
+        raise ImportError(f"Install 'roughsearch[duckdb]' to use {name}") from exc
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-__all__ = [
-    "Client",
-    "HttpClient",
-    "Hit",
-    "Index",
-    "RoughSearch",
-    "RoughSearchClient",
-    "__version__",
-]
+__all__ = ["Hit", "Index", "__version__"]

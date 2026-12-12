@@ -1,7 +1,7 @@
 # roughsearch.Index
 
-`develop` で試作中の Python API。既存の `Client` は従来どおり DuckDB を使う。
-`Index` は Tantivy を使い、既存の DuckDB ファイルを読み込まない。
+`develop` で試作中の Python API。`Index` は Tantivy を使う。
+DuckDB 版の `Client`、CLI、HTTP API は追加オプション `roughsearch[duckdb]` に含まれる。
 
 ```python
 from roughsearch import Index

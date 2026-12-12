@@ -573,13 +573,17 @@ name = "roughsearch"
 version = "0.1.3"
 source = { editable = "." }
 dependencies = [
+    { name = "sudachidict-full" },
+    { name = "sudachipy" },
+]
+
+[package.optional-dependencies]
+duckdb = [
     { name = "anyio" },
     { name = "duckdb" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pydantic" },
-    { name = "sudachidict-full" },
-    { name = "sudachipy" },
     { name = "tqdm" },
     { name = "uvicorn" },
 ]
@@ -590,21 +594,23 @@ dev = [
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
+    { name = "roughsearch", extra = ["duckdb"] },
     { name = "ruff" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "anyio", specifier = ">=4.0" },
-    { name = "duckdb", specifier = ">=1.0" },
-    { name = "fastapi", specifier = ">=0.110" },
-    { name = "httpx", specifier = ">=0.27" },
-    { name = "pydantic", specifier = ">=2.0" },
+    { name = "anyio", marker = "extra == 'duckdb'", specifier = ">=4.0" },
+    { name = "duckdb", marker = "extra == 'duckdb'", specifier = ">=1.0" },
+    { name = "fastapi", marker = "extra == 'duckdb'", specifier = ">=0.110" },
+    { name = "httpx", marker = "extra == 'duckdb'", specifier = ">=0.27" },
+    { name = "pydantic", marker = "extra == 'duckdb'", specifier = ">=2.0" },
     { name = "sudachidict-full", url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20260116/sudachidict_full-20260116-py3-none-any.whl" },
     { name = "sudachipy", specifier = ">=0.6.11,<0.7" },
-    { name = "tqdm", specifier = ">=4.66" },
-    { name = "uvicorn", specifier = ">=0.29" },
+    { name = "tqdm", marker = "extra == 'duckdb'", specifier = ">=4.66" },
+    { name = "uvicorn", marker = "extra == 'duckdb'", specifier = ">=0.29" },
 ]
+provides-extras = ["duckdb"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -612,6 +618,7 @@ dev = [
     { name = "mypy", specifier = ">=1.9" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-asyncio", specifier = ">=0.23" },
+    { name = "roughsearch", extras = ["duckdb"] },
     { name = "ruff", specifier = ">=0.4" },
 ]
 

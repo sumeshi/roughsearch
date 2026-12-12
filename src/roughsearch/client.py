@@ -84,6 +84,3 @@ class HttpClient(BaseClient):
 
     def close(self) -> None:
         self._client.close()
-
-
-RoughSearchClient = HttpClient

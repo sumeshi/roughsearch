@@ -2,39 +2,47 @@
 
 ![roughsearch-logo](https://gist.githubusercontent.com/sumeshi/c2f430d352ae763273faadf9616a29e5/raw/1b6cc5ab252d12d762f1911717a46be846fc0756/roughsearch.svg)
 
-**なるべく考えなくていい全文検索エンジン。**
+[English](README.md)
 
-Roughsearch は、DuckDB と BM25 を基盤とした軽量な全文検索エンジンです。日本語と英語のみを対象としています。CLIから使ってもいいし、Pythonから呼び出して使うこともできます。
+Roughsearch は日本語と英語が混在する文書を検索できる Python ライブラリです。Rust 拡張で Tantivy と Sudachi.rs を使い、Python のプロセス内で検索します。
 
-さて、フォルダに置かれた大量のテキストをいい感じに検索したいとき、あなたはどうしますか？
-まずは Dockerfile を作って？ Elasticsearch コンテナを立ち上げる？形態素解析機プラグインを入れて？大量の API リクエストを送り込む？無限に長い時間をかけてインデックスさせる？いいえ、一生が終わってしまいます。
+## Python から使う
 
-Roughsearch は一切の柔軟性を捨て去っています。きめ細かな設定も、荘厳なスコアリングも、何もかもができません。このソフトウェアのただ一つの目的は、 **「雑に検索する」** です。`$ pip install roughsearch` で環境がすべて整う。対象フォルダを読み込むようコマンドを叩けばインデックスがすべて終わり。それだけ。
+`develop` ブランチを手元でビルドするには、Python 3.11 以上、Rust 1.91 以上、[uv](https://docs.astral.sh/uv/) が必要です。リポジトリのルートで次のコマンドを実行します。
 
-
-## アーキテクチャ
-Roughsearch は、読み込んだドキュメントに以下の処理を施してインデックスします。
-
-1. テキストを読んで、 [Sudachi](https://github.com/WorksApplications/Sudachi) によって形態素解析を行います。
-2. 分解した形態素から、主要語抽出（名詞・動詞・形容詞中心）を行います。
-3. 抽出した語句の正規化形と、それをローマ字に変換した語句をインデックスします。
-
-検索時には、**元の語句を高スコア**、**変換されたアルファベットを低スコア**として扱い、**重み付きスコアリング**によるベストマッチを行います。また、これらの情報は1つの `.duckdb` に保存されるため、高い可搬性を誇ります。
-
-
-## インストール
-
-```bash
-$ pip install roughsearch
+```sh
+uv run --locked --no-dev python
 ```
 
-このソフトウェアの動作には、Python 3.11 以上が必要です。
+```python
+from roughsearch import Index
 
+with Index() as index:
+    index.add(1, "認証を設定", title="OAuth認証")
+    index.add(2, "認証の手順")
+    index.add(3, "申請の承認")
+    assert index.search_ids("oauth にんしょ") == [1]
+    assert index.search_ids("oauth nin") == [1]
+    assert index.search_ids("認") == [1, 2, 3]
+```
 
-## 使い方
+最後の語は、かなやローマ字の読みでも前方一致で検索できます。`認` で検索すると、単語の先頭が一致する「認証」が、途中で一致する「承認」より上に来ます。文書 1 はタイトルと本文の両方で一致するため、さらに加点されます。
+
+`Index()` はメモリ上で動作します。`Index("articles.index")` とすると、指定したディレクトリに保存できます。登録した文書はすぐに検索できます。`search_ids()` は ID をスコア順に返し、`search()` はスコア、タイトル、一致箇所を強調した抜粋も返します。
+
+スコアの計算方法や一括更新、保存については [Index の使い方](docs/index.md) を参照してください。
+
+## DuckDB 版のクライアント、CLI、HTTP API
+
+以降の例では、追加オプション `roughsearch[duckdb]` を使います。リポジトリのルートで次のコマンドを実行し、仮想環境を有効にしてください。
+
+```sh
+uv sync --locked --no-dev --extra duckdb
+```
+
+DuckDB 版は、文書を単一の `.duckdb` ファイルに保存し、BM25 で検索します。`Index` とは保存形式が異なり、書き込み後に検索用のインデックスを再構築する必要があります。
 
 ### 組み込み利用
-あなたの作っているシステムに簡易全文検索エンジンをつけたいときに。
 
 ```python
 import roughsearch
@@ -50,7 +58,6 @@ with roughsearch.Client("docs.duckdb", language="ja") as rs:
 ```
 
 ### CLI サーバ
-とりあえず動かしたいときに。  
 サーバは REST API を公開します。任意のフロントエンドから検索に利用できます。
 
 ```bash
@@ -143,8 +150,6 @@ results = rs.search("空")
 ### ローカルのドキュメントフォルダをインデックス化して検索
 
 ```bash
-$ pip install roughsearch
-
 $ roughsearch init notes.duckdb --language ja
 $ roughsearch add notes.duckdb ./notes --glob "*.md"
 $ roughsearch search notes.duckdb "ニンジャ"
@@ -252,7 +257,7 @@ with roughsearch.Client("bulk.duckdb") as rs:
 | `POST`   | `/optimize`       | DB のチェックポイント作成と圧縮 |
 
 
-## 注意事項
+## DuckDB 版の注意事項
 
 * **書き込み後は基本的に reindex が必要です。** 組み込み `Client.add()` / `Client.add_documents()` はデフォルトでは `reindex()` が必要です。HTTP API では `POST /documents` / `POST /documents/bulk` / `PUT /documents/{id}` に `?reindex=true` を付けると、その書き込みをすぐ検索に反映できます。
 * **single writer 前提です。** DuckDB は同時書き込みをサポートしていません。サーバプロセスは 1 つ、書き込み処理も同時に 1 つにしてください。

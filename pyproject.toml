@@ -1,19 +1,23 @@
 [project]
 name = "roughsearch"
 version = "0.1.3"
-description = "Full-text search with zero thinking."
+description = "Embedded Japanese and English search for Python"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "sumeshi", email = "sum3sh1@protonmail.com" }]
 dependencies = [
+    "sudachidict-full>=20260116,<20261001",
+    "sudachipy>=0.6.11,<0.7",
+]
+
+[project.optional-dependencies]
+duckdb = [
     "anyio>=4.0",
     "duckdb>=1.0",
     "fastapi>=0.110",
     "httpx>=0.27",
     "pydantic>=2.0",
-    "sudachidict-full>=20260116,<20261001",
-    "sudachipy>=0.6.11,<0.7",
     "tqdm>=4.66",
     "uvicorn>=0.29"
 ]
@@ -23,6 +27,7 @@ roughsearch = "roughsearch.cli:app"
 
 [dependency-groups]
 dev = [
+    "roughsearch[duckdb]",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
     "black>=24.0",

@@ -2,39 +2,47 @@
 
 ![roughsearch-logo](https://gist.githubusercontent.com/sumeshi/c2f430d352ae763273faadf9616a29e5/raw/1b6cc5ab252d12d762f1911717a46be846fc0756/roughsearch.svg)
 
-**A full-text search engine that tries to require as little thinking as possible.**
+[日本語](README-ja.md)
 
-Roughsearch is a lightweight full-text search engine built on DuckDB and BM25. It targets Japanese and English only. You can use it from the CLI or call it directly from Python.
+Roughsearch is a Python library for searching Japanese and English text in the same index. The Rust extension uses Tantivy and Sudachi.rs. Searches run in the Python process.
 
-So when you want to search a large pile of text files in a decent way, what do you do?
-Start by writing a Dockerfile? Spin up an Elasticsearch container? Install a morphological analysis plugin? Fire a huge number of API requests at it? Wait forever for indexing? No. Your life will end first.
+## Python quick start
 
-Roughsearch gives up on flexibility completely. Fine-grained settings, grand scoring systems, and everything else are gone. This software has exactly one purpose: **"search roughly."** Run `$ pip install roughsearch`, and the environment is ready. Point a command at the target directory, and the indexing is done. That is all.
+To build the `develop` branch from this checkout, use Python 3.11+, Rust 1.91+ and [uv](https://docs.astral.sh/uv/).
 
-
-## Architecture
-Roughsearch indexes loaded documents with the following pipeline:
-
-1. It reads the text and runs morphological analysis with [Sudachi](https://github.com/WorksApplications/Sudachi).
-2. It extracts major terms from the result, mainly nouns, verbs, and adjectives.
-3. It indexes the normalized form of each extracted term and a romaji version of that term.
-
-At search time, **the original terms score higher** and **the transliterated alphabet forms score lower**, producing weighted best-match results. All of this data is stored in a single `.duckdb` file, which makes the index highly portable.
-
-
-## Installation
-
-```bash
-$ pip install roughsearch
+```sh
+uv run --locked --no-dev python
 ```
 
-This software requires Python 3.11 or later.
+```python
+from roughsearch import Index
 
+with Index() as index:
+    index.add(1, "認証を設定", title="OAuth認証")
+    index.add(2, "認証の手順")
+    index.add(3, "申請の承認")
+    assert index.search_ids("oauth にんしょ") == [1]
+    assert index.search_ids("oauth nin") == [1]
+    assert index.search_ids("認") == [1, 2, 3]
+```
 
-## Usage
+The final word can match a prefix, including a kana or romaji reading. For `認`, the prefix in `認証` ranks above the substring in `承認`. Document 1 ranks first because it matches in both the title and the body.
 
-### Embedded Use
-When you want to add a simple full-text search engine to your own system.
+`Index()` stores documents in memory. Use `Index("articles.index")` to save them in a directory. Writes are searchable immediately. `search_ids()` returns IDs in rank order. `search()` also returns scores, titles and highlighted snippets.
+
+See the [Index guide (Japanese)](docs/index.md) for scoring, bulk updates and persistence.
+
+## DuckDB client, CLI and HTTP API
+
+The remaining examples use the optional `roughsearch[duckdb]` package extra. From this checkout, run the following command and activate the project's virtual environment.
+
+```sh
+uv sync --locked --no-dev --extra duckdb
+```
+
+The DuckDB client stores documents in a single `.duckdb` file and uses BM25. It has its own index format and requires an explicit rebuild after writes.
+
+### Embedded DuckDB client
 
 ```python
 import roughsearch
@@ -50,7 +58,6 @@ with roughsearch.Client("docs.duckdb", language="ja") as rs:
 ```
 
 ### CLI Server
-When you just want to get it running.  
 The server exposes a REST API that any frontend can use for search.
 
 ```bash
@@ -142,8 +149,6 @@ results = rs.search("空")
 ### Index and Search a Local Document Directory
 
 ```bash
-$ pip install roughsearch
-
 $ roughsearch init notes.duckdb --language ja
 $ roughsearch add notes.duckdb ./notes --glob "*.md"
 $ roughsearch search notes.duckdb "ニンジャ"
@@ -251,7 +256,7 @@ with roughsearch.Client("bulk.duckdb") as rs:
 | `POST` | `/optimize` | Run a DB checkpoint and compaction |
 
 
-## Notes
+## DuckDB notes
 
 * **Reindexing is required after writes unless you opt in per request.** Embedded `Client.add()` and `Client.add_documents()` still need `reindex()` by default. Over HTTP, `POST /documents`, `POST /documents/bulk`, and `PUT /documents/{id}` accept `?reindex=true` if you want the write reflected in search immediately.
 * **Assume a single writer.** DuckDB does not support concurrent writes. Run one server process and only one write operation at a time.

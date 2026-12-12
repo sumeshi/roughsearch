@@ -375,6 +375,3 @@ class Client(BaseClient):
 
     def close(self) -> None:
         self.db.close()
-
-
-RoughSearch = Client
