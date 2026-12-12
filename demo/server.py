@@ -110,10 +110,17 @@ def analyze(text: str) -> list:
     return [[astuple(token) for token in rs.analyze(text, mode=mode)] for mode in MODES]
 
 
+def find_matches(text: str, query: str) -> list[tuple[str, int, int, float]]:
+    if len(text) > MAX_CHARACTERS or len(query) > 100:
+        raise ValueError("文章または検索語が長すぎます。")
+    return [(m.kind, m.start, m.end, m.score) for m in rs.compile(query).matches(text)]
+
+
 def runtime() -> dict:
     return {
         "version": rs.__version__,
         "maxCharacters": MAX_CHARACTERS,
+        "findExamples": {q: find_matches(POLANO, q) for q in ("青", "モリ", "いーは")},
         "examples": [
             {"label": label, "text": text, "tokens": analyze(text)}
             for label, text in EXAMPLES
@@ -198,7 +205,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         # Large Japanese inputs can exceed the HTTP request-line limit.
-        if urlsplit(self.path).path != "/analyze":
+        url = urlsplit(self.path)
+        if url.path not in ("/analyze", "/find"):
             self.send_error(404)
             return
         try:
@@ -207,7 +215,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error(413)
                 return
             text = self.rfile.read(length).decode("utf-8")
-            data = json.dumps({"tokens": analyze(text)}, ensure_ascii=False).encode()
+            if url.path == "/find":
+                query = dict(parse_qsl(url.query, max_num_fields=1)).get("q", "")
+                result = {"matches": find_matches(text, query)}
+            else:
+                result = {"tokens": analyze(text)}
+            data = json.dumps(result, ensure_ascii=False).encode()
         except ValueError:
             self.send_error(400)
             return

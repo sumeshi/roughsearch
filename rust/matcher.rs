@@ -5,8 +5,7 @@ use crate::highlight::{Evaluation, Highlights};
 use crate::morphology::{Analyzer, normalize};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{
-    Reason,
-    highlight::{markup, reasons},
+    highlight::{Reason, markup, reasons},
     query::Request,
 };
 #[cfg(not(target_arch = "wasm32"))]

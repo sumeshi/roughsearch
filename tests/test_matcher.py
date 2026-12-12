@@ -66,6 +66,23 @@ def test_fuzzy_and_direct_tiers():
     assert all(a > b for a, b in zip(scores, scores[1:]))
 
 
+def test_each_match_has_its_own_weight_before_document_ranking():
+    text = "🍣 青、青い。"
+    matcher = rs.compile("青")
+    assert [(m.text, m.kind, m.score) for m in matcher.matches(text)] == [
+        ("青", "exact", 16.0),
+        ("青い", "prefix", 8.0),
+    ]
+    assert matcher.score(text) == 16.0
+    assert [m.score for m in rs.compile("あお").matches(text)] == [4.0, 2.0]
+    assert rs.compile("証ト").matches("認証トークン")[0].score == 1.0
+    with rs.Index() as index:
+        index.add(1, text)
+        (hit,) = index.search("青")
+        assert [m.score for m in hit.matches] == [16.0, 8.0]
+        assert hit.matches == index.explain("青", 1).matches
+
+
 def test_unicode_spans_full_text_and_short_snippet():
     text = "🍣<b>Ｐｙｔｈｏｎ</b> " + "本文 " * 90 + "Ｐｙｔｈｏｎ &"
     matcher = rs.compile("pyth")

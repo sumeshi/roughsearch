@@ -109,10 +109,11 @@ function startWorker() {
 async function requestData(kind, params, signal) {
   if (!runtime) throw new Error("Not initialized");
   if (!runtime.dictionary) {
+    const url = kind === "find" ? "find?" + new URLSearchParams({ q: params.get("q") }) : kind;
     const response =
-      kind === "analyze"
-        ? await fetch(kind, { method: "POST", body: params.get("text"), signal })
-        : await fetch(kind + "?" + params, { signal });
+      kind === "search"
+        ? await fetch(kind + "?" + params, { signal })
+        : await fetch(url, { method: "POST", body: params.get("text"), signal });
     if (!response.ok) throw new Error("Local server failed");
     return response.json();
   }
@@ -179,6 +180,9 @@ function inspect(el) {
     ["読み", t.reading],
     ["ローマ字", t.romaji],
   ];
+  const match = shaded.get(el);
+  if (match)
+    fields.unshift(["一致スコア", (kinds[match.kind] || match.kind) + " · " + match.score]);
   tooltip.replaceChildren(
     heading,
     ...fields.map(([key, value]) => {
@@ -275,6 +279,160 @@ async function copyText(text, message) {
   }
 }
 
+// Search the whole source once. All three split modes share code point offsets,
+// even when one match crosses several tokens or covers part of a compound.
+const findInput = $("#find");
+const shaded = new Map();
+let finding, findTimer;
+
+function strength(score) {
+  // 16 is an exact match. Keep lower tiers legible even for partial matches.
+  return 0.25 + 0.75 * Math.sqrt(Math.min(score / 16, 1));
+}
+
+function paintMatches() {
+  dismiss();
+  for (const el of shaded.keys()) {
+    el.style.removeProperty("--strength");
+    el.classList.remove("match", "selected-match");
+  }
+  shaded.clear();
+  const weights = $("#weights");
+  weights.replaceChildren();
+  weights.hidden = true;
+  const ranges = finding?.ranges;
+  rows.classList.toggle("filtering", !!ranges);
+  $("#find-prev").hidden = $("#find-next").hidden = !ranges?.length;
+  const count = $("#find-count");
+  if (!ranges) {
+    count.value = finding?.status || "";
+    return;
+  }
+
+  count.value = ranges.length + " 件";
+  const line = current[split];
+  const scores = new Map();
+  let first = 0;
+  for (const match of ranges) {
+    while (first < line.length && line[first].end <= match.start) first++;
+    match.first = first;
+    match.last = first;
+    scores.set(match.kind, match.score);
+    for (let j = first; j < line.length && line[j].start < match.end; j++) {
+      const el = rows.children[j];
+      match.last = j;
+      if (shaded.get(el)?.score >= match.score) continue;
+      shaded.set(el, match);
+      el.classList.add("match");
+      el.style.setProperty("--strength", strength(match.score));
+    }
+  }
+  if (finding.active >= 0) selectRange(finding.active);
+  if (scores.size) {
+    weights.append(node("span", "一致スコア"));
+    for (const [kind, score] of [...scores].sort((a, b) => b[1] - a[1])) {
+      const key = node("span", kinds[kind] || kind);
+      key.style.setProperty("--strength", strength(score));
+      key.append(node("b", String(score)));
+      weights.append(key);
+    }
+    weights.hidden = false;
+  }
+}
+
+function setRanges(matches) {
+  // Several query terms can describe the same span. Count it once.
+  const unique = new Map();
+  for (const [kind, start, end, score] of matches) {
+    const key = start + ":" + end;
+    if (unique.get(key)?.score >= score) continue;
+    unique.set(key, { kind, start, end, score: Number(score.toFixed(2)) });
+  }
+  finding.ranges = [...unique.values()];
+  paintMatches();
+}
+
+function refreshFind() {
+  const text = sentence.value;
+  const q = findInput.value.trimStart();
+  const original = text === runtime.examples[0].text;
+  $("#find-examples").hidden = !!findInput.value || !original;
+  $("#find-clear").hidden = !findInput.value;
+  if (current.length && finding?.q === q && finding.text === text && !finding.failed) {
+    paintMatches();
+    return;
+  }
+
+  clearTimeout(findTimer);
+  finding?.controller.abort();
+  finding = undefined;
+  if (!q || !current.length) {
+    paintMatches();
+    return;
+  }
+  finding = { q, text, controller: new AbortController(), status: "検索中…", active: -1 };
+  if (!current[split].length) return setRanges([]);
+  if (original && Object.hasOwn(runtime.findExamples, q)) {
+    return setRanges(runtime.findExamples[q]);
+  }
+  paintMatches();
+  const { signal } = finding.controller;
+  findTimer = setTimeout(async () => {
+    try {
+      const result = await requestData("find", new URLSearchParams({ q, text }), signal);
+      if (!signal.aborted) setRanges(result.matches);
+    } catch {
+      if (signal.aborted) return;
+      finding.status = "検索できません";
+      finding.failed = true;
+      paintMatches();
+    }
+  }, 100);
+}
+
+function selectRange(index) {
+  rows.querySelectorAll(".selected-match").forEach((el) => el.classList.remove("selected-match"));
+  finding.active = index;
+  $("#find-count").value = index + 1 + " / " + finding.ranges.length;
+  const { first, last } = finding.ranges[index];
+  for (let j = first; j <= last; j++) rows.children[j]?.classList.add("selected-match");
+}
+
+function moveMatch(step) {
+  const n = finding?.ranges?.length;
+  if (!n) return;
+  const base = finding.active < 0 && step < 0 ? 0 : finding.active;
+  dismiss();
+  selectRange((base + step + n) % n);
+  const index = finding.ranges[finding.active].first;
+  rows.children[index]?.scrollIntoView({ block: "nearest" });
+}
+
+function setFind(value) {
+  findInput.value = value;
+  findInput.focus();
+  refreshFind();
+}
+
+function initFind() {
+  for (const q of Object.keys(runtime.findExamples)) {
+    const button = node("button", q);
+    button.onclick = () => setFind(q);
+    $("#find-examples").append(button);
+  }
+  findInput.oninput = refreshFind;
+  findInput.onkeydown = (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      moveMatch(e.shiftKey ? -1 : 1);
+    } else if (e.key === "Escape") setFind("");
+  };
+  $("#find-clear").onclick = () => setFind("");
+  $("#find-next").onclick = () => moveMatch(1);
+  $("#find-prev").onclick = () => moveMatch(-1);
+}
+
 function draw() {
   dismiss();
   const line = current[split] || [];
@@ -284,7 +442,7 @@ function draw() {
   legend.replaceChildren();
   $("#count").value = current.length ? line.length.toLocaleString("ja-JP") : "–";
   $("#copy-output").disabled = !line.length;
-  if (!current.length) return;
+  if (!current.length) return refreshFind();
 
   // Offsets are Unicode code points. Retain spaces and line breaks between tokens.
   const points = Array.from(sentence.value);
@@ -318,6 +476,7 @@ function draw() {
   }
   if (!categories.has(activeColor)) activeColor = "";
   if (byPos && line.length) emphasize();
+  refreshFind();
 }
 
 function analyze() {
@@ -395,6 +554,7 @@ function switchTab() {
 async function boot() {
   runtime = packed ? JSON.parse(packed.textContent) : await (await fetch("runtime.json")).json();
   $("#version").textContent = "v" + runtime.version;
+  initFind();
   sentence.value = runtime.examples[0].text;
   const presets = $("#presets");
   runtime.examples.forEach((example, index) => presets.add(new Option(example.label, index)));
@@ -425,7 +585,7 @@ async function boot() {
       ? "辞書はこのファイルに含まれています"
       : "自由入力や文書検索でも自動で起動し、初回に辞書をダウンロードします。";
     $("#engine-help").textContent =
-      "例文は事前に解析済みです。自由入力と文書検索では SudachiDict Core を読み込み、ブラウザ内で処理します。入力は送信されません。検索には rs.compile() と同じ照合処理を使います。";
+      "例文と検索例は事前に解析済みです。その他の入力や文書検索では SudachiDict Core を読み込み、ブラウザ内で処理します。入力は送信されません。検索には rs.compile() と同じ照合処理を使います。";
     $("#licenses").hidden = false;
     if (packed)
       $("#licenses").href = URL.createObjectURL(

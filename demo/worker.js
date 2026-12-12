@@ -45,6 +45,16 @@ async function load(runtime, packed) {
   postMessage({ kind: "ready" });
 }
 
+function findMatches({ q, text }) {
+  const matcher = engine.compile(q, "prefix", false);
+  try {
+    const [, reasons] = JSON.parse(matcher.inspect(text));
+    return { matches: reasons.map(([, kind, , , start, end, score]) => [kind, start, end, score]) };
+  } finally {
+    matcher.free();
+  }
+}
+
 function search({ q, mode, fuzzy, category, cursor }) {
   const start = performance.now();
   const matcher = engine.compile(q, mode, fuzzy === "1");
@@ -114,8 +124,10 @@ self.onmessage = async ({ data }) => {
       await load(data.runtime, data.packed);
       return;
     }
-    const result =
-      kind === "analyze" ? { tokens: JSON.parse(engine.analyze(params.text)) } : search(params);
+    let result;
+    if (kind === "analyze") result = { tokens: JSON.parse(engine.analyze(params.text)) };
+    else if (kind === "find") result = findMatches(params);
+    else result = search(params);
     postMessage({ id, result });
   } catch (error) {
     postMessage({ id, error: String(error) });

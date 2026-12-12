@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from runpy import run_path
 from threading import Thread
+from urllib.parse import urlencode
 from urllib.request import urlopen
 
 import pytest
@@ -38,6 +39,13 @@ def test_playground_compares_token_spans_and_example_modes():
     runtime = demo["runtime"]()
     polano = runtime["examples"][0]
     assert len(polano["text"]) == 259
+    assert runtime["findExamples"]["青"] == [
+        ("exact", 29, 30, 16.0),
+        ("prefix", 186, 188, 8.0),
+    ]
+    assert demo["find_matches"]("🍣 認証トークン", "証ト") == [("partial", 3, 5, 1.0)]
+    with pytest.raises(ValueError):
+        demo["find_matches"]("", "a" * 101)
     assert "\n　また" in polano["text"]
     assert [len(line) for line in polano["tokens"]] == [139, 137, 137]
     assert polano["tokens"][0][1][0] == "イーハトーヴォ"
@@ -71,6 +79,16 @@ def test_playground_analyzes_long_japanese_post():
             url = f"http://127.0.0.1:{server.server_port}/analyze"
             with urlopen(url, data=text.encode("utf-8"), timeout=10) as response:
                 lines = json.load(response)["tokens"]
+            url = f"http://127.0.0.1:{server.server_port}/find?" + urlencode(
+                {"q": "モリ"}
+            )
+            with urlopen(url, data=text.encode("utf-8"), timeout=10) as response:
+                matches = json.load(response)["matches"]
+            assert len(matches) == 60
+            assert [(text[a:b], score) for _, a, b, score in matches] == [
+                ("森", 4.0),
+                ("モリーオ", 8.0),
+            ] * 30
             assert len(lines) == 3
             for line in lines:
                 assert line[-1][8] == len(text) - 1

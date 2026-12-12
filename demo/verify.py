@@ -59,6 +59,27 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (
             width
         )
+    matches = rows.locator(".match")
+    count = page.locator("#find-count")
+    opacity = "els => els.map(t => Number(getComputedStyle(t).opacity))"
+    page.locator("#find-examples button", has_text="青").click()
+    expect(count).to_have_text("2 件")
+    assert matches.all_text_contents() == ["青", "青い"]
+    exact, prefix = matches.evaluate_all(opacity)
+    assert exact == 1 and exact > prefix > tokens.first.evaluate_all(opacity)[0] > 0
+    assert page.locator("#weights b").all_text_contents() == ["16", "8"]
+    matches.last.hover()
+    expect(page.locator("#inspect")).to_contain_text("前方一致 · 8")
+    page.press("#find", "Enter")
+    expect(rows.locator(".selected-match")).to_have_text("青")
+    page.press("#find", "Shift+Enter")
+    expect(rows.locator(".selected-match")).to_have_text("青い")
+    page.fill("#find", "モリ")
+    assert matches.all_text_contents() == ["森", "モリーオ"]
+    reading, other_prefix = matches.evaluate_all(opacity)
+    assert reading < other_prefix == prefix
+    page.press("#find", "Escape")
+    assert set(tokens.evaluate_all(opacity)) == {1}
     assert not any(".bin" in r or ".wasm" in r for r in requests)
     if standalone:
         assert [r for r in requests if r.startswith("http")] == [url]
@@ -98,6 +119,28 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
     assert rows.text_content() == long_text
     assert not rows.locator("b").count()
     assert tokens.all_text_contents() == rs.tokenize(long_text, mode="C")
+    # Match by source offsets across multiple tokens, not by displayed label.
+    page.fill("#find", "ごがつ")
+    expect(count).to_have_text("8 件")
+    assert matches.all_text_contents() == ["五", "月"] * 8
+    assert set(matches.evaluate_all(opacity)) == {reading}
+    page.locator('[data-label="reading"]').click()
+    modes.first.click()
+    expect(matches).to_have_count(16)
+    page.locator('[data-label="surface"]').click()
+    page.fill("#find", "イーハトーヴォ イー")
+    expect(count).to_have_text("16 件")
+    assert matches.all_text_contents() == ["イーハトーヴォ"] * 16
+    assert set(matches.evaluate_all(opacity)) == {exact}
+    page.fill("#sentence", "🍣 認証トークンを更新")
+    expect(count).to_have_text("0 件")
+    page.fill("#find", "証ト")
+    expect(count).to_have_text("1 件")
+    assert matches.all_text_contents() == ["認証", "トークン"]
+    assert 0 < matches.first.evaluate_all(opacity)[0] < reading
+    page.locator("#find-clear").click()
+    expect(page.locator("#weights")).to_be_hidden()
+    assert set(tokens.evaluate_all(opacity)) == {1}
     page.fill("#sentence", "a" * 20_001)
     expect(rows).to_contain_text("20,000")
     expect(tokens).to_have_count(0)
@@ -128,7 +171,9 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
         assert (
             abs(float(hit.locator(".score").inner_text()) - rs.score(q, text)) < 0.006
         )
-    assert not any("/analyze" in r or "/search?" in r for r in requests)
+    assert not any(
+        "/analyze" in r or "/find?" in r or "/search?" in r for r in requests
+    )
     assert not errors, errors
     context.close()
     print("Verified", url)

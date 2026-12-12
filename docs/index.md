@@ -78,12 +78,15 @@ matcher = rs.compile("にんしょう")
 assert list(filter(matcher.match, ["認証", "承認"])) == ["認証"]
 match, = matcher.matches(line)
 assert line[match.start:match.end] == "認証"
+assert match.kind == "reading" and match.score == 4.0
 assert matcher.highlight("A < B") == "A &lt; B"
 ```
 
 `rs.compile(query, *, mode="prefix", fuzzy=False, variants=True, dictionary="core", user_dict=None)` は検索語の解析結果を保持する `Matcher` を返します。`match(text)`、`score(text)`、`matches(text)`、`highlight(text)` を呼び出せます。単発なら `rs.match(query, text)`、`rs.score(query, text)`、`rs.highlight(query, text)` に同じ検索オプションを渡せます。
 
 これらは索引を作らずに1文字列を照合します。スコアは一致の種類、語数、語順・近さで決まります。頻度やフィールドの重みを使う `Index` とは尺度が異なります。`natural` では入力内の頻度順で最大32語を選びます。不一致のスコアは 0 です。`highlight` は一致しなかった場合も全文をエスケープします。
+
+各 `Match.score` はその箇所の一致の種類で決まる点数です。単語一致は 16、前方一致は 8、読み一致は 4、読みの前方一致は 2 です。たとえば `rs.compile("青").matches("青、青い。")` では「青」は 16、「青い」は 8 になります。`Matcher.score(text)` は検索語ごとの最も強い一致や語の近さなどで決まるため、各箇所の点数を単純に足しても求められません。[デモの本文検索](token-search.png)ではこの点数でトークンの濃淡を変えています。
 
 ## 一時的な検索
 
@@ -277,7 +280,7 @@ with Index() as index:
 
 ## 順位と検索理由
 
-`explain(query, id, *, mode="prefix", filters=None, fuzzy=False)` は該当文書の `score` と `matches` を返します。各一致には `field`（`title`、`body`、`tags`）、`kind`（一致の種類）、`term`（照合語）、`text`（原文表記）が入ります。該当しなければ `None` です。`hit.matches` でも同じ一致箇所を取得できます。`start` と `end` はフィールドごとの文字位置で、`original[m.start:m.end] == m.text` です。タグの原文は `"\n".join(hit.tags)` です。JavaScript で扱うときは `Array.from(text)` でコードポイント単位にします。
+`explain(query, id, *, mode="prefix", filters=None, fuzzy=False)` は該当文書の `score` と `matches` を返します。各一致には `field`（`title`、`body`、`tags`）、`kind`（一致の種類）、`term`（照合語）、`text`（原文表記）、`score`（一致の種類による点数）が入ります。該当しなければ `None` です。`hit.matches` でも同じ一致箇所を取得できます。`start` と `end` はフィールドごとの文字位置で、`original[m.start:m.end] == m.text` です。タグの原文は `"\n".join(hit.tags)` です。JavaScript で扱うときは `Array.from(text)` でコードポイント単位にします。
 
 `nin` を入力した場合の例です。
 

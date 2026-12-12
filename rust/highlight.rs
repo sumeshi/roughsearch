@@ -1,7 +1,6 @@
 use crate::AnalysisResult;
 use std::ops::Range;
 
-use crate::Reason;
 use crate::analyzer::{Part, grams};
 use crate::morphology::Analyzer;
 
@@ -27,6 +26,18 @@ fn best(matches: &[Match]) -> f32 {
     matches.iter().map(|m| tier(m.kind)).fold(0.0, f32::max)
 }
 
+/// Source range in Unicode code points with its local match weight.
+/// A document's score can also include proximity or corpus statistics.
+pub type Reason = (
+    &'static str,
+    &'static str,
+    String,
+    String,
+    usize,
+    usize,
+    f32,
+);
+
 pub fn reasons(field: &'static str, text: &str, matches: Vec<Match>) -> Vec<Reason> {
     let mut cursor = 0;
     let mut offset = 0;
@@ -43,6 +54,7 @@ pub fn reasons(field: &'static str, text: &str, matches: Vec<Match>) -> Vec<Reas
                 matched.to_owned(),
                 offset,
                 offset + matched.chars().count(),
+                tier(m.kind),
             )
         })
         .collect()
@@ -216,7 +228,7 @@ impl Highlights {
                 });
                 if !first {
                     complete = true;
-                    part_score = 1.0;
+                    part_score = tier("partial");
                 }
             }
             if require_all && !complete {

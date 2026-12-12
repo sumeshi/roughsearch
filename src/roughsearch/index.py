@@ -50,12 +50,15 @@ class Hit:
 
 @dataclass(frozen=True, slots=True)
 class Match:
+    """One text span. Score is the weight of its match kind, before ranking."""
+
     field: str
     kind: str
     term: str
     text: str
     start: int
     end: int
+    score: float
 
 
 @dataclass(frozen=True, slots=True)

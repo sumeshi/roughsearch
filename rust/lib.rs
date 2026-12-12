@@ -24,7 +24,7 @@ use tantivy::{
     DocAddress, IndexReader, IndexWriter, ReloadPolicy, Searcher, TantivyDocument, Term, doc,
 };
 
-use highlight::Highlights;
+use highlight::{Highlights, Reason};
 use morphology::Analyzer;
 use query::{Request, exact_filter};
 
@@ -116,7 +116,6 @@ type Hit = (
     Vec<String>,
     Vec<Reason>,
 );
-type Reason = (&'static str, &'static str, String, String, usize, usize);
 type Filters = (Vec<String>, Vec<(String, String)>);
 
 #[pyclass(frozen, module = "roughsearch._native")]

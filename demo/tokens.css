@@ -35,7 +35,7 @@ main:has(#search[hidden]) {max-width:920px;padding-bottom:26px}
 .modes span {font-size:12px;font-weight:500}
 .modes button:hover,.annotations button:hover,.colors:hover {color:var(--ink)}
 .modes button[aria-pressed=true] {color:var(--ink);background:white;box-shadow:0 1px 4px #0002}
-.output-tools {border-bottom:1px solid var(--line);color:var(--muted);gap:16px}
+.output-tools {position:sticky;top:0;z-index:1;background:white;border-bottom:1px solid var(--line);color:var(--muted);gap:16px}
 .annotations {gap:24px;margin-right:auto}
 .annotations button {font-size:14px;font-weight:500;position:relative;padding:10px 0}
 .annotations button[aria-pressed=true] {color:var(--ink);font-weight:600}
@@ -45,7 +45,7 @@ main:has(#search[hidden]) {max-width:920px;padding-bottom:26px}
 
 /* Keep natural Japanese wrapping, including a token crossing the line end. */
 #rows {white-space:pre-wrap;overflow-wrap:anywhere;line-break:strict;margin:20px 0 0;font-size:18px;line-height:1.9;min-height:72px}
-.token {display:inline;color:#161616;cursor:pointer;background:var(--fill);padding:2px 0;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.token {scroll-margin-block:60px 24px;display:inline;color:#161616;cursor:pointer;background:var(--fill);padding:2px 0;-webkit-box-decoration-break:clone;box-decoration-break:clone}
 .by-token .token:nth-child(7n+1),.blue {--fill:#bde4ff}
 .by-token .token:nth-child(7n+2),.violet {--fill:#d9c8ff}
 .by-token .token:nth-child(7n+3),.mint {--fill:#b5f1d8}
@@ -118,4 +118,40 @@ dialog p {margin-top:6px}
   .output-tools {gap:4px}
   #source {font-size:11px}
   .modes button {min-width:32px}
+}
+/* Search stays on the current token view, including readings and POS colors. */
+.find-bar,#find-examples,#weights,#weights span {display:flex;align-items:center}
+.find-bar {width:322px;gap:5px;padding:0 6px 0 10px;border:1px solid #dadada;border-radius:8px;height:35px}
+.find-bar:focus-within {border-color:#909090}
+.find-bar svg {width:16px;height:16px}
+#find {color:var(--ink);min-width:0;flex:1;padding:2px 3px;outline:none;border:0;font-size:14px;background:none}
+#find::-webkit-search-cancel-button {appearance:none}
+#find-count {font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.find-bar button {justify-content:center;width:23px;height:24px;border-radius:5px}
+.find-bar button:hover {background:#ededed;color:var(--ink)}
+#find-prev {transform:rotate(180deg)}
+#find-examples {gap:5px}
+#find-examples button {background:#f5f5f5;width:auto;font-size:12px;padding:0 8px;color:#4b4b4b}
+#find-examples button:hover {background:#e6e6e6;color:var(--ink)}
+#weights {flex-wrap:wrap;gap:6px 16px;margin-top:14px;color:var(--muted);font-size:12px}
+#weights span+span {gap:6px;color:#444}
+#weights b {color:var(--ink);font-size:13px}
+#weights span+span::before {content:"";width:11px;height:11px;border-radius:3px;background:#191919;opacity:var(--strength)}
+#rows.filtering .token {--strength:.19;opacity:var(--strength)}
+#rows.filtering .token.dim {opacity:calc(.35 * var(--strength))}
+#rows.filtering .token.match {box-shadow:inset 0 -1px currentColor}
+#rows.filtering .token.selected-match,#rows.filtering .token.active {outline:2px solid currentColor;outline-offset:1px}
+@media (max-width:800px) {
+  .output-tools {flex-wrap:wrap;padding-bottom:12px;gap:6px 12px}
+  .token {scroll-margin-block-start:118px}
+  .find-bar {order:1;width:100%;height:40px}
+  #find {font-size:16px}
+  .find-bar button {height:30px;width:28px}
+  #find-examples button {height:26px}
+}
+@media (max-width:370px) {
+  .output-tools {column-gap:4px}
+  .find-bar {gap:3px;padding-left:6px}
+  #find-examples button {padding-inline:5px}
+  #weights {column-gap:10px}
 }

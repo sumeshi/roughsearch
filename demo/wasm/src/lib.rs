@@ -22,7 +22,6 @@ mod variants;
 use matcher::NativeMatcher;
 use morphology::Analyzer;
 type AnalysisResult<T> = Result<T, String>;
-type Reason = (&'static str, &'static str, String, String, usize, usize);
 
 fn runtime_error(error: impl std::fmt::Display) -> String {
     error.to_string()

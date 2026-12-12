@@ -19,7 +19,7 @@ class NativeAnalyzer:
 
 Cursor = tuple[int, float, int, int]
 Row = tuple[str, str, str, str, list[str], list[str]]
-Reason = tuple[str, str, str, str, int, int]
+Reason = tuple[str, str, str, str, int, int, float]
 NativeHit = tuple[str, float, str, str, str, list[str], list[Reason]]
 
 class NativeQuery:
