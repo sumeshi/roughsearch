@@ -411,7 +411,15 @@ Sudachi の `ubuild` で同じシステム辞書を使って作成した `.dic` 
 
 ## 開発と計測
 
-Python 3.11 以上、Rust 1.91 以上、uv を使います。初回ビルドで Cargo が Sudachi.rs を GitHub から取得します。
+Python 3.11 以上、Rust 1.91 以上、[uv](https://docs.astral.sh/uv/) を使います。次の手順で開発版をビルドし、SudachiDict Core を使える状態で Python を起動できます。
+
+```sh
+git clone --branch develop --depth 1 https://github.com/sumeshi/roughsearch.git
+cd roughsearch
+uv run --locked --no-dev python
+```
+
+初回ビルドで Cargo が Sudachi.rs を GitHub から取得します。テストや計測を行う場合は Python を終了し、同じディレクトリで目的のコマンドを実行してください。
 
 ```sh
 uv run --locked pytest

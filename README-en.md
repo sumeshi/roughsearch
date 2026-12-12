@@ -1,162 +1,106 @@
 # Roughsearch
 
-![roughsearch-logo](https://gist.githubusercontent.com/sumeshi/c2f430d352ae763273faadf9616a29e5/raw/1b6cc5ab252d12d762f1911717a46be846fc0756/roughsearch.svg)
+<img src="docs/roughsearch.svg" alt="Roughsearch" width="400">
 
-[日本語](README.md) · [Python API (Japanese)](docs/index.md) · [DuckDB and CLI](docs/duckdb.md)
+[日本語](README.md) · [Python API (Japanese)](docs/index.md) · [Browser demo](#browser-demo)
 
-Roughsearch is a Python library for searching Japanese and English text in the same index. A Rust extension runs Tantivy and Sudachi.rs in the Python process.
+Roughsearch is a **Python library for searching Japanese and English text together**.
+For example, the query `oauth2 nin` finds the article “OAuth2の認証エラー” because `nin` is the start of the reading of 認証 (*ninshou*).
 
-[Browser builds](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml?query=branch%3Adevelop) · [Demo instructions](demo/README.md) · [Token visualization](docs/tokens.png) · [Search results](docs/playground.png)
+[Sudachi.rs](https://github.com/WorksApplications/sudachi.rs) handles Japanese tokenization and [Tantivy](https://github.com/quickwit-oss/tantivy) provides full-text search. Both run inside the Python process, so you can use Roughsearch without a search server.
 
-## Install a development wheel
+## Features
 
-Sign in to GitHub and download the `packages-*` artifact for your OS from a successful [wheel build](https://github.com/sumeshi/roughsearch/actions/workflows/publish-binary-pypi.yaml?query=branch%3Adevelop). Unzip it and run the following command there with Python 3.11 or later. The wheel includes the native extension.
+- **Readings and spelling variants.** Find 認証 by typing にんしょう or `ninshou`. Search ignores differences in case and character width.
+- **Fuzzy search.** Set `fuzzy=True` to find `Python` even when someone types `pyhton`.
+- **Suggestions and highlighting.** Complete a partial reading and highlight matches in the original text.
+- **Japanese text analysis.** Split text into words, inspect readings and parts of speech, or extract just the nouns.
+
+## Quick start
+
+### 1. Install Roughsearch
+
+The development build requires Python 3.11 or later. Prebuilt wheels include the Rust extension.
+
+1. Sign in to GitHub and open a successful [wheel build](https://github.com/sumeshi/roughsearch/actions/workflows/publish-binary-pypi.yaml?query=branch%3Adevelop).
+2. Under **Artifacts**, download the `packages-*` archive for your operating system and extract it.
+3. Run this command in the extracted directory.
 
 ```sh
 python -m pip install --find-links=. --only-binary=roughsearch "roughsearch[core]==0.2.0a3"
 ```
 
-Use `[small]` for a smaller dictionary or `[full]` for more proper names. Each extra installs only the selected dictionary. Omit the extra if you already have a supported Sudachi dictionary.
+The `[core]` extra installs the SudachiDict Core dictionary. Use `[small]` for a smaller dictionary or `[full]` for more proper names. To [build from source](docs/index.md#開発と計測), use Rust 1.91 or later and [uv](https://docs.astral.sh/uv/).
 
-## Match one string at a time
+### 2. Search a list
 
-```python
-import roughsearch as rs
-
-text = "OAuth2の認証について"
-assert rs.match("にんしょう", text)
-assert rs.match("ログインAPI", "ログインAPIの設定")
-assert rs.highlight("認", "認証と承認") == "<mark>認証</mark>と承<mark>認</mark>"
-assert rs.highlight("ninshou", text) == "OAuth2の<mark>認証</mark>について"
-
-matcher = rs.compile("さとうたろう")
-names = ["佐藤太郎", "山田花子"]
-assert list(filter(matcher.match, names)) == ["佐藤太郎"]
-```
-
-Use `rs.match()` for one string or `rs.compile()` to reuse a query across many strings. The matcher provides `score(text)` for the whole string and `matches(text)` for the offsets, kind and score of each match. These calls require no index.
-
-## Analyze text and search Python objects
+Pass a query and a list of article titles to `rank()`. It returns the matching titles in descending score order.
 
 ```python
 import roughsearch as rs
 
-text = "東京都で検索エンジンを作った。"
-assert rs.nouns(text) == ["東京都", "検索エンジン"]
-assert rs.reading("認証") == "ニンショウ"
-assert rs.romaji("認証") == "ninshou"
+titles = ["申請の承認", "OAuth2の認証エラー", "パスワードの変更"]
 
-articles = [
-    {"id": 1, "title": "OAuth2", "body": "認証トークンを更新する"},
-    {"id": 2, "title": "Python", "body": "パッケージを公開する"},
-]
-assert rs.rank("にんしょ", articles, key=lambda a: a["body"]) == [articles[0]]
-assert rs.search("にんしょ", articles, fields=["body"]) == [articles[0]]
+print(rs.rank("認", titles))
+# ['OAuth2の認証エラー', '申請の承認']
+
+print(rs.rank("にんしょ", titles))
+# ['OAuth2の認証エラー']
 ```
 
-`rs.analyze(text)` returns surfaces, dictionary forms, normalized terms, parts of speech, readings and character offsets.
+For 認, the prefix match in 認証 ranks above the substring match in 承認. Typing the partial reading にんしょ narrows the results to 認証 before the user converts the input to kanji.
 
-`rs.rank()` scores each item directly and returns the original matching objects in score order. Pass a `key` function to select the text to score. Use `rs.search()` to build a temporary index that accounts for document frequency and title weights.
+### 3. Index and search articles
 
-## Extract terms and standardize spelling
-
-```python
-import roughsearch as rs
-
-text = "パイソンとRustを使ってPythonのライブラリを作る"
-terms = {"Python": ["パイソン"], "Rust": ["ラスト"]}
-assert rs.extract(text, terms) == ["Python", "Rust"]
-
-spellings = {"パイソン": "Python", "github": "GitHub"}
-assert rs.replace("パイソンとＧｉｔＨｕｂ", spellings, variants=True) == "PythonとGitHub"
-```
-
-`rs.extract()` resolves aliases and returns each canonical name once, in order of first appearance. Use `rs.Extractor(terms).matches(text)` for individual occurrences and offsets. Replacement respects token boundaries and processes each match once.
-
-## Find potential duplicates
-
-```python
-import roughsearch as rs
-
-names = ["株式会社山田商店", "山田商店（株）", "ヤマダ商店"]
-for pair in rs.duplicates(names):
-    print(pair.left, pair.right, pair.reason, pair.score)
-```
-
-Japanese company prefixes and suffixes, readings and token similarity help identify pairs for review. The original records stay unchanged.
-
-## Reuse an index
+Use `Index` to run multiple queries over the same documents. Once you add the articles, `suggest()` offers completions and `search()` returns hits with highlighted snippets.
 
 ```python
 from roughsearch import Index
 
 with Index() as index:
-    index.add(1, "認証トークンを更新する", title="OAuth2 認証", metadata={"team": "api"})
-    index.add(2, "認証の手順")
-    index.add(3, "申請の承認")
+    index.add(1, "申請の承認")
+    index.add(2, "OAuth2の認証エラー")
+    index.add(3, "二段階認証の設定")
 
-    assert index.search_ids("oauth2 nin") == [1]
-    assert index.search_ids("認") == [1, 2, 3]
-    assert index.count("認証", filters={"team": "api"}) == 1
-    assert index.suggest("にんしょ") == ["認証"]
+    print(index.suggest("にんしょ"))
+    # ['認証']
 
-    hits = index.search("認証トークンを更新する方法を教えて", mode="natural")
-    assert hits[0].id == 1
-    print(hits[0].snippet)
+    for hit in index.search("oauth2 nin"):
+        print(hit.id, hit.snippet)
+    # 2 <mark>OAuth2</mark>の<mark>認証</mark>エラー
 ```
 
-`Index()` lives in memory. Use `Index("articles.index")` to save documents to a directory. Writes are searchable immediately.
+`Index()` builds an in-memory index. Pass a directory such as `Index("articles.index")` to reuse it across runs.
 
-The final word can match a prefix, including a kana or romaji reading. For `認`, the prefix in `認証` ranks above the substring in `承認`. Document 1 earns an additional score for matching in both the title and the body.
+## Japanese text analysis
 
-| Use case | API |
-|---|---|
-| Complete a reading | `index.suggest("にんしょ")` |
-| Count documents containing related terms | `index.cooccurrences("認証")` |
-| Match all or any terms | `mode="all"` or `mode="any"` |
-| Extract and rank keywords from a question | `mode="natural"` |
-| Match adjacent tokens in order | `mode="phrase"` |
-| Allow a typo | `index.search("pyhton", fuzzy=True)` |
-| Find related documents | `index.similar(1)` |
-| Match a reading across word boundaries | `index.search("にんしょうとーくん")` |
-| Locate matches in the original text | `hit.matches[0].start`, `hit.matches[0].end` |
-| Apply a database delta | `index.sync(documents, deleted_ids=[3])` |
-| Inspect why a result matched | `index.explain("認証", 1)` |
-
-## Filter by price and count matching products by brand
+Use `tokenize()` to split text into words and `nouns()` to extract only the nouns. Identifiers such as `OAuth2` and `Node.js` stay intact.
 
 ```python
 import roughsearch as rs
 
-with rs.Index(weights={"title": 2.0}) as index:
-    index.add(1, "For commuting", title="Wireless earbuds", metadata={"brand": "A", "price": 89})
-    index.add(2, "For running", title="Wireless earbuds", metadata={"brand": "B", "price": 125})
-    page = index.search_page(
-        "wireless earbuds", filters={"price": {"lte": 100}}, facets=["brand"]
-    )
-    assert page.total == 1 and page.facets["brand"] == {"A": 1}
+text = "OAuth2で認証する"
+print(rs.tokenize(text))  # ['OAuth2', 'で', '認証', 'する']
+print(rs.nouns(text))     # ['OAuth2', '認証']
+print(rs.reading("認証"))  # ニンショウ
 ```
 
-Use `group_by` to keep one hit per article and pass `page.next_cursor` as `cursor` to fetch the next page.
+## Browser demo
 
-## Try the development version
+The [playground](demo/README.md) searches your text and 100 passages from ten works of Japanese fiction in Aozora Bunko.
+Search for 青 in Kenji Miyazawa’s *ポラーノの広場* to see the exact match 青 highlighted more strongly than the prefix match 青い.
 
-Roughsearch requires Python 3.11+. To build the `develop` branch from this checkout, install Rust 1.91+ and [uv](https://docs.astral.sh/uv/), then run the following command.
+Sign in to GitHub and open a successful [browser build](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml?query=branch%3Adevelop). Download and extract `roughsearch-offline`, then open `roughsearch-playground.html` in your browser.
 
-```sh
-uv run --locked --no-dev python
-```
+[<img src="docs/token-search.png" alt="Matches for 青 in the editor and ranked passages" width="600">](docs/token-search.png)
 
-Download `roughsearch-offline` from a successful [browser build](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml?query=branch%3Adevelop) and open the extracted `roughsearch-playground.html`.
+## Documentation
 
-The [playground](demo/README.md) searches the text in the editor and 100 passages from ten Japanese works of fiction in Aozora Bunko with one query. Select [青](docs/token-search.png) to see two matches in Kenji Miyazawa’s *ポラーノの広場* and ten ranked passages below. Filter by author or follow a work’s title to its source. Stronger matches appear darker. Paste your own text or open a result in the editor to compare Sudachi modes A, B and C or color words by part of speech.
-
-The WebAssembly build runs the tokenizer and direct matcher in a browser worker. The local Python version uses the same tokenizer and a Tantivy index. Run it with `uv run --locked --no-dev python demo/server.py` and open [http://127.0.0.1:8765](http://127.0.0.1:8765).
-
-By default, Roughsearch selects the first installed dictionary in the order Core, Small, Full. Pass `dictionary="small"`, `"core"` or `"full"` to select one explicitly. A CSV file or compiled Sudachi user dictionary can be supplied with `user_dict=`. Version 0.2.0a3 stores tokens and offsets for highlighting and co-occurrence counts. Rebuild older indexes from their source documents in a new directory.
-
-See the [Python API guide (Japanese)](docs/index.md) for ranking, filters, bulk writes and concurrent readers. The [DuckDB client, CLI and HTTP API](docs/duckdb.md) are available with the `duckdb` extra.
+- **Search** (Japanese) · [String matching](docs/index.md#文字列の照合) · [Lists and dictionaries](docs/index.md#一時的な検索) · [Search modes](docs/index.md#検索モード) · [Ranking](docs/index.md#順位と検索理由)
+- **Indexing** (Japanese) · [Storage and bulk updates](docs/index.md#保存と一括更新) · [Filters](docs/index.md#絞り込みと検索結果) · [Facets and pagination](docs/index.md#集計とページ送り)
+- **Text processing** (Japanese) · [Japanese analysis](docs/index.md#日本語の解析) · [Term extraction and replacement](docs/index.md#辞書による抽出と置換) · [Duplicate detection](docs/index.md#重複候補の検出)
+- **DuckDB** · [Python client, CLI and HTTP API](docs/duckdb.md)
 
 ## License
 
-[MIT](LICENSE). [Sudachi](https://github.com/WorksApplications/Sudachi) is licensed under Apache 2.0.
+Roughsearch uses the [MIT License](LICENSE). [Sudachi](https://github.com/WorksApplications/Sudachi) is licensed under Apache 2.0.
