@@ -122,15 +122,15 @@ python -m http.server 8765 --bind 127.0.0.1 --directory dist/playground
 Node.js 24 を使い、リポジトリのルートで次のコマンドを実行すると、公開せずに設定と配信対象を確認できます。
 
 ```sh
-npx --yes wrangler@4.173.1 deploy --dry-run
-npx --yes wrangler@4.173.1 dev --local
+npx --yes wrangler@4.175.0 deploy --dry-run
+npx --yes wrangler@4.175.0 dev --local
 ```
 
 GitHub Actions では `--dry-run` まで実行します。公開するときは、対象の Cloudflare アカウントで `workers.dev` のサブドメインを設定し、次のコマンドを実行します。同じ名前の Worker がある場合はその Worker が更新されます。別の名前で公開するには `wrangler.jsonc` の `name` を変更してください。
 
 ```sh
-npx --yes wrangler@4.173.1 login
-npx --yes wrangler@4.173.1 deploy
+npx --yes wrangler@4.175.0 login
+npx --yes wrangler@4.175.0 deploy
 ```
 
 ## 検証
