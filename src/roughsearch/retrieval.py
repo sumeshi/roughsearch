@@ -73,6 +73,33 @@ class Recency:
         return self.weight * 2 ** (-(age / self.half_life))
 
 
+def _window_start(hit: Hit, budget: int) -> int:
+    """Center the shortest span covering the most distinct query terms."""
+    spans = sorted((m for m in hit.matches if m.field == "body"), key=lambda m: m.start)
+    if not spans:
+        return 0
+    best = (0, 0)
+    center = (spans[0].start + spans[0].end) // 2
+    counts: Counter[str] = Counter()
+    left = 0
+    for right, match in enumerate(spans):
+        counts[match.term] += 1
+        while left <= right:
+            first = spans[left]
+            width = match.end - first.start
+            if width <= budget and counts[first.term] == 1:
+                quality = (len(counts), -width)
+                if quality > best:
+                    best = quality
+                    center = (first.start + match.end) // 2
+                break
+            counts[first.term] -= 1
+            if not counts[first.term]:
+                del counts[first.term]
+            left += 1
+    return min(max(0, center - budget // 2), len(hit.content) - budget)
+
+
 def select(
     hits: list[Hit],
     *,
@@ -147,11 +174,7 @@ def select(
             if max_chars == 0:
                 break
             if len(hit.content) > max_chars:
-                match = next((m for m in hit.matches if m.field == "body"), None)
-                center = (match.start + match.end) // 2 if match else 0
-                start = min(
-                    max(0, center - max_chars // 2), len(hit.content) - max_chars
-                )
+                start = _window_start(hit, max_chars)
                 removed = hit.content[:start].count("\n")
                 hit = replace(
                     hit,

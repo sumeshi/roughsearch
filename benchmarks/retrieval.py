@@ -275,6 +275,104 @@ def check_sources():
         )
 
 
+def replay(events, mode="auto", limit=10, max_chars=4000):
+    """Replay in chronological order. Report only aggregate metrics and row numbers."""
+    if limit < 1 or max_chars < 1:
+        raise ValueError("limit and max_chars must be positive")
+    misses = []
+    false_hits = []
+    evidence_misses = []
+    scores = []
+    times = []
+    negatives = 0
+    evidence_count = 0
+    active = set()
+    with rs.Index() as index:
+        for line, raw in enumerate(events, 1):
+            if not raw.strip():
+                continue
+            try:
+                event = json.loads(raw)
+                op = event["op"]
+                if op == "upsert":
+                    key = event["id"]
+                    index.add(
+                        key,
+                        event["body"],
+                        title=event.get("title", ""),
+                        metadata=event.get("metadata"),
+                    )
+                    active.add(key)
+                    continue
+                if op == "delete":
+                    index.delete(event["id"])
+                    active.discard(event["id"])
+                    continue
+                if op != "query":
+                    raise ValueError
+                start = time.perf_counter()
+                hits = index.search(
+                    event["query"],
+                    mode=mode,
+                    limit=limit,
+                    max_chars=max_chars,
+                    filters=event.get("filters"),
+                )
+                times.append(1000 * (time.perf_counter() - start))
+                if "relevant" not in event:
+                    if "evidence" in event:
+                        raise ValueError
+                    continue
+                labels = event["relevant"]
+                if not isinstance(labels, list) or any(
+                    type(i) not in (str, int) or i not in active for i in labels
+                ):
+                    raise ValueError
+                expected = set(labels)
+                if not expected:
+                    if "evidence" in event:
+                        raise ValueError
+                    negatives += 1
+                    if hits:
+                        false_hits.append(line)
+                    continue
+                ids = [hit.id for hit in hits]
+                scores.append(metrics(ids, expected, limit))
+                if not expected.issubset(ids):
+                    misses.append(line)
+                if "evidence" in event:
+                    evidence = event["evidence"]
+                    if not isinstance(evidence, str) or not evidence.strip():
+                        raise ValueError
+                    evidence_count += 1
+                    if not any(
+                        h.id in expected and evidence in h.content for h in hits
+                    ):
+                        evidence_misses.append(line)
+            except (TypeError, KeyError, ValueError) as error:
+                raise ValueError(
+                    f"invalid history event at line {line} ({type(error).__name__})"
+                ) from None
+    if not times:
+        raise ValueError("history has no queries")
+    return {
+        "queries": len(times),
+        "positive_queries": len(scores),
+        "negative_queries": negatives,
+        "limit": limit,
+        "max_chars": max_chars,
+        "recall": sum(s[0] for s in scores) / len(scores) if scores else None,
+        "mrr": sum(s[1] for s in scores) / len(scores) if scores else None,
+        "ndcg": sum(s[2] for s in scores) / len(scores) if scores else None,
+        "evidence_queries": evidence_count,
+        "missing_evidence_lines": evidence_misses,
+        "incomplete_lines": misses,
+        "false_positive_lines": false_hits,
+        "median_ms": round(median(times), 3),
+        "p95_ms": round(sorted(times)[math.ceil(0.95 * len(times)) - 1], 3),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", default="prefix")
@@ -287,7 +385,26 @@ def main():
         action="store_true",
         help="Also evaluate source citations on this checkout",
     )
+    parser.add_argument(
+        "--history", type=Path, help="Replay local JSONL events in memory and exit"
+    )
+    parser.add_argument(
+        "--limit", type=int, default=10, help="History replay result limit"
+    )
+    parser.add_argument(
+        "--max-chars", type=int, default=4000, help="History replay content budget"
+    )
     args = parser.parse_args()
+    if args.history:
+        if args.meilisearch or args.sources:
+            parser.error("--history runs locally with Roughsearch only")
+        with args.history.open(encoding="utf-8") as events:
+            print(
+                json.dumps(
+                    replay(events, args.mode, args.limit, args.max_chars), indent=2
+                )
+            )
+        return
     if args.sources:
         check_sources()
     if args.repeat < 1:

@@ -236,3 +236,40 @@ def test_reading_expansion_keeps_source_filter():
         assert index.search_ids("ねこ", mode="auto") == [1, 2]
         assert index.search_ids("ねこ", mode="auto", filters={"book": "A"}) == [1]
         assert index.search_ids("ねこ", mode="auto", filters={"book": "B"}) == []
+
+
+def test_budget_preserves_multiple_terms_and_answer():
+    text = "議事録は保管済み。\n" * 120 + "次回の読書会は水曜日です。"
+    with rs.Index() as index:
+        index.add_text("meeting", text, max_chars=2000)
+        (hit,) = index.search("議事録 読書会", max_chars=60, mode="auto")
+        assert "議事録" in hit.content and "読書会は水曜日" in hit.content
+        assert len(hit.content) == 60
+        assert text[hit.start : hit.end] == hit.content
+        assert hit.line_end == 121
+        (tiny,) = index.search("読書会", max_chars=1)
+        assert tiny.content in "読書会" and len(tiny.content) == 1
+
+
+def test_replay_chronology_and_missing_evidence():
+    import json
+
+    replay = run_path(str(ROOT / "benchmarks/retrieval.py"))["replay"]
+    events = [
+        {"op": "query", "query": "読書会", "relevant": []},
+        {"op": "upsert", "id": 1, "body": "読書会は月曜日"},
+        {"op": "query", "query": "読書会", "relevant": [1], "evidence": "月曜日"},
+        {"op": "upsert", "id": 1, "body": "読書会は水曜日"},
+        {"op": "query", "query": "読書会", "relevant": [1], "evidence": "月曜日"},
+        {"op": "query", "query": "読書会", "relevant": []},
+        {"op": "delete", "id": 1},
+        {"op": "query", "query": "読書会", "relevant": []},
+        {"op": "query", "query": "読書会"},
+    ]
+    report = replay(map(json.dumps, events))
+    assert report["queries"] == 6 and report["recall"] == 1.0
+    assert report["missing_evidence_lines"] == [5]
+    assert report["false_positive_lines"] == [6]
+    assert "読書会" not in str(report)
+    with pytest.raises(ValueError, match="line 1"):
+        replay([json.dumps(events[2])])

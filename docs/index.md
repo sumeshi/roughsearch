@@ -260,7 +260,7 @@ with Index() as index:
 
 `index.search()` の追加オプションは組み合わせて使えます。
 
-- `max_chars` は返す `hit.content` の合計文字数です。最後の区間は可能な限り一致箇所の周辺を残します。タイトル、HTML の抜粋、メタデータは含みません。LLM のトークン数とは異なります。`hit.matches` の本文位置は切り出し前の区間を基準にするため、表示位置は `match.start - hit.content_offset` です。
+- `max_chars` は返す `hit.content` の合計文字数です。最後の区間は、異なる検索語が最も多く収まる箇所を中心に切り出します。タイトル、HTML の抜粋、メタデータは含みません。LLM のトークン数とは異なります。`hit.matches` の本文位置は切り出し前の区間を基準にするため、表示位置は `match.start - hit.content_offset` です。
 - `diversify=True` は空白や大文字小文字の違いを吸収して重複を除きます。40 文字以上の本文では連続 5 文字の出現回数を比較し、長い方の 90% 以上が共通なら先頭の結果を残します。同じファイルの 2 件目以降はほかのファイルの後に回します。
 - 日時や重要度による並べ替えと重複排除は、上位 `candidates` 件（既定 100、最低でも `offset + limit` 件）を対象にします。全件からの抽出が必要な条件には `filters` を使います。
 
@@ -529,3 +529,26 @@ Core 辞書 20260116 と Python 3.13 を使用しました。開発時に参照�
 `compare.py` は DuckDB 版と `Index` について、短い合成文書1万件の一括登録、上位10件の取得、1件更新を比較します。DuckDB 版は再構築やメタデータ取得も含みます。
 
 GitHub Actions は Linux x86-64、Windows x64、macOS Universal 2 の wheel を作り、Python 3.11 でインストールとテストを行います。`develop` では配布物を成果物として保存します。
+
+### 検索履歴を時系列で評価する
+
+会話やメモの更新を含む履歴は、1 行 1 件の JSONL ファイルで再生できます。次の例では、日程変更後に古い曜日が返らないか、削除後に結果が残っていないかを確認します。
+
+```jsonl
+{"op":"upsert","id":1,"body":"読書会は月曜日です。"}
+{"op":"query","query":"読書会","relevant":[1],"evidence":"月曜日"}
+{"op":"upsert","id":1,"body":"読書会は水曜日です。"}
+{"op":"query","query":"読書会","relevant":[1],"evidence":"水曜日"}
+{"op":"delete","id":1}
+{"op":"query","query":"読書会","relevant":[]}
+```
+
+```sh
+python benchmarks/retrieval.py --history history.jsonl --mode auto --limit 5 --max-chars 1000
+```
+
+- `upsert` は同じ ID の文書を置き換えます。`title` と `metadata` も指定できます。`query` には `filters` を指定できます。
+- `relevant` はその時点で登録済みの正解 ID のリストです。空リストは該当なし、指定を省略した検索は時間の集計だけに使います。
+- `evidence` には正解文書から返したい原文の一部を指定します。文字数制限で必要な箇所が落ちた場合も `missing_evidence_lines` に行番号が出ます。`incomplete_lines` は正解 ID の取りこぼし、`false_positive_lines` は該当なしの検索で結果が返った行です。
+
+履歴はローカルのメモリ上で再生し、集計値と行番号だけを出力します。実際の履歴はリポジトリの外に保存してください。
