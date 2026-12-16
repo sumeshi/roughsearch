@@ -211,3 +211,28 @@ def test_stats_preserve_reader_snapshot_after_replacements(tmp_path):
             reader.reload()
             assert reader.stats().documents == 12
             assert reader.stats().size_bytes > 0
+
+
+def test_auto_expands_only_unambiguous_readings():
+    with rs.Index() as index:
+        index.upsert_many(
+            list(
+                enumerate(["川", "小川", "橋", "箸", "吊橋", "割り箸", "酒", "日本酒"])
+            )
+        )
+        assert index.search_ids("かわ", mode="auto") == [0, 1]
+        assert index.search_ids("さけ", mode="auto") == [6, 7]
+        assert set(index.search_ids("はし", mode="auto")) == {2, 3}
+        assert index.search_ids("かわ -小川", mode="auto") == [0]
+        assert index.search_ids("かわ", mode="auto", limit=1) == [0]
+        assert index.search_ids("かわ", mode="auto", offset=1) == [1]
+        assert index.search_ids("かわ") == [0]
+
+
+def test_reading_expansion_keeps_source_filter():
+    with rs.Index() as index:
+        index.add(1, "猫", metadata={"book": "A"})
+        index.add(2, "山猫", metadata={"book": "B"})
+        assert index.search_ids("ねこ", mode="auto") == [1, 2]
+        assert index.search_ids("ねこ", mode="auto", filters={"book": "A"}) == [1]
+        assert index.search_ids("ねこ", mode="auto", filters={"book": "B"}) == []

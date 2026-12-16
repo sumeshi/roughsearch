@@ -154,7 +154,7 @@ Omit `--save polano.txt` to avoid saving the text. To reuse the file, call `inde
 
 ### Select passages for an AI assistant
 
-`mode="auto"` starts with phrase matches. If needed, it expands the search to prefixes, likely typos and keywords from the question.
+`mode="auto"` starts with phrase matches. If needed, it expands the search to prefixes, likely typos and keywords from the question. If 猫 is the only completion for ねこ, a passage containing 山猫 can also appear further down the results.
 
 - `max_chars=4000` caps the total length of the returned plain text at 4,000 characters.
 - `diversify=True` removes near duplicates and prioritizes results from different files.

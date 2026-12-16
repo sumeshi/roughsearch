@@ -479,49 +479,7 @@ class Index:
             return []
         size = max(limit + offset, candidates if rerank else 0)
         if mode == "auto":
-            hits = []
-            seen = set()
-            stages: list[tuple[SearchMode, bool]] = [
-                ("phrase", False),
-                ("prefix", False),
-            ]
-            positive = [w for w in query.split() if not w.startswith("-")]
-            if fuzzy or any(len(w) >= 5 for w in positive):
-                stages.append(("prefix", True))
-            if len(self.analyzer.keywords(" ".join(positive), limit=2)) >= 2:
-                stages.append(("natural", False))
-            for stage, typos in stages:
-                # Segmentation can vary with surrounding Japanese text (青いそら).
-                # Preserve a verbatim passage even when only its n-gram matched.
-                literal = (
-                    stage == "prefix"
-                    and not typos
-                    and len(positive) == 1
-                    and len(positive[0]) >= 2
-                    and not positive[0].isascii()
-                )
-                batch = self._hits(
-                    self._query(query, stage, filters, typos),
-                    max(size, candidates) if literal or stage == "natural" else size,
-                    0,
-                )
-                if literal:
-                    needle = positive[0]
-                    batch.sort(
-                        key=lambda h: needle not in h.content and needle not in h.title
-                    )
-                for hit in batch:
-                    # A single generic word such as "settings" or "会議"
-                    # should not satisfy an otherwise unrelated question.
-                    if stage == "natural" and len({m.term for m in hit.matches}) < 2:
-                        continue
-                    if hit.id not in seen:
-                        hits.append(hit)
-                        seen.add(hit.id)
-                        if len(hits) == size:
-                            break
-                if len(hits) == size:
-                    break
+            hits = self._auto_hits(query, size, filters, fuzzy, candidates)
         else:
             hits = self._hits(self._query(query, mode, filters, fuzzy), size, 0)
         return select(
@@ -533,6 +491,83 @@ class Index:
             recency=recency,
             importance=importance,
         )
+
+    def _auto_hits(
+        self,
+        query: str,
+        size: int,
+        filters: Filters | None,
+        fuzzy: bool,
+        candidates: int,
+    ) -> list[Hit]:
+        hits = []
+        seen = set()
+        stages: list[tuple[SearchMode, bool]] = [
+            ("phrase", False),
+            ("prefix", False),
+        ]
+        positive = [w for w in query.split() if not w.startswith("-")]
+        if fuzzy or any(len(w) >= 5 for w in positive):
+            stages.append(("prefix", True))
+        if len(self.analyzer.keywords(" ".join(positive), limit=2)) >= 2:
+            stages.append(("natural", False))
+        for stage, typos in stages:
+            # Segmentation can vary with surrounding Japanese text (青いそら).
+            # Preserve a verbatim passage even when only its n-gram matched.
+            literal = (
+                stage == "prefix"
+                and not typos
+                and len(positive) == 1
+                and len(positive[0]) >= 2
+                and not positive[0].isascii()
+            )
+            batch = self._hits(
+                self._query(query, stage, filters, typos),
+                max(size, candidates) if literal or stage == "natural" else size,
+                0,
+            )
+            if literal:
+                needle = positive[0]
+                batch.sort(
+                    key=lambda h: needle not in h.content and needle not in h.title
+                )
+            for hit in batch:
+                # A single generic word such as "settings" or "会議"
+                # should not satisfy an otherwise unrelated question.
+                if stage == "natural" and len({m.term for m in hit.matches}) < 2:
+                    continue
+                if hit.id not in seen:
+                    hits.append(hit)
+                    seen.add(hit.id)
+                    if len(hits) == size:
+                        break
+            if len(hits) == size:
+                break
+        # A complete kana reading can identify a kanji whose pronunciation
+        # changes in a compound. Never choose between competing completions.
+        if (
+            0 < len(hits) < size
+            and len(query) >= 2
+            and all("ぁ" <= c <= "ゖ" or "ァ" <= c <= "ヶ" or c == "ー" for c in query)
+        ):
+            options = self.suggest(query, limit=2, filters=filters)
+            if (
+                len(options) == 1
+                and len(options[0]) == 1
+                and "一" <= options[0] <= "鿿"
+            ):
+                term = options[0]
+                if self.analyzer.reading(term) == self.analyzer.reading(query):
+                    for hit in self._hits(
+                        self._query(term, "prefix", filters, False), size, 0
+                    ):
+                        if hit.id not in seen and any(
+                            m.text == term for m in hit.matches
+                        ):
+                            hits.append(hit)
+                            if len(hits) == size:
+                                break
+        return hits
 
     def search_page(
         self,
