@@ -1,105 +1,116 @@
 # Roughsearch
 
-<img src="docs/roughsearch.svg" alt="Roughsearch（ラフサーチ）" width="400">
+<img src="docs/roughsearch.svg" alt="Roughsearch（ラフサーチ）" width="340">
 
-[English](README-en.md) · [Python API](docs/index.md) · [ブラウザで試す](#ブラウザで試す)
+[English](README-en.md)
 
-Roughsearch は、**日本語と英語が混在する文章を検索する Python ライブラリ**です。
-たとえば、`oauth2 nin` と入力すると「OAuth2の認証エラー」という記事が見つかります。
+Roughsearch は、日本語と英語に対応した Python の検索ライブラリです。検索サーバーを用意せずに、手元のリストや文書を検索できます。
 
-形態素解析には [Sudachi.rs](https://github.com/WorksApplications/sudachi.rs)、全文検索には [Tantivy](https://github.com/quickwit-oss/tantivy) を使います。どちらも Python のプロセス内で動作するため、検索サーバーは不要です。
+`rank()` に検索語とリストを渡すと、一致した項目がスコアの高い順に返ります。
 
-## 主な機能
+```python
+import roughsearch as rs
 
-- **読みと表記ゆれ**　「にんしょう」や「ninshou」で「認証」が見つかります。大文字と小文字、全角と半角は区別しません。
-- **あいまい検索**　`fuzzy=True` を指定すると、`pyhton` のような入力ミスがあっても `Python` が見つかります。
-- **サジェストとハイライト**　入力中の文字から検索候補を取得し、検索結果では一致した箇所を強調できます。
-- **形態素解析**　文章を単語に分割し、各語の品詞や読みを取得できます。名詞だけを取り出すこともできます。
+titles = ["申請の承認", "二段階認証の設定", "パスワードの変更"]
 
-## クイックスタート
+print(rs.rank("認", titles))
+# ['二段階認証の設定', '申請の承認']
 
-### 1. インストール
+print(rs.rank("にんしょ", titles))
+# ['二段階認証の設定']
 
-Python 3.11 以上が必要です。開発版のビルド済みパッケージを使えば、Rust のインストールは不要です。
+print(rs.rank("ninshou", titles))
+# ['二段階認証の設定']
+```
 
-1. GitHub にログインし、[開発版のビルド一覧](https://github.com/sumeshi/roughsearch/actions/workflows/publish-binary-pypi.yaml?query=branch%3Adevelop)から成功した実行を開きます。
-2. **Artifacts** から OS に合う `packages-*` をダウンロードし、展開します。
-3. 展開したディレクトリで次のコマンドを実行します。
+「認」で検索すると、「承認」よりも、先頭の文字が一致する「認証」が上位に来ます。読みをひらがなやローマ字で途中まで入力しても検索できます。
+
+入力ミスを許容するには `fuzzy=True` を指定します。
+
+```python
+import roughsearch as rs
+
+titles = ["Reset your password", "Update your profile"]
+print(rs.rank("pasword", titles, fuzzy=True))
+# ['Reset your password']
+```
+
+## インストール
+
+このページの例には Python 3.11 以上と Roughsearch の開発版（0.2.0a3）を使います。
+
+GitHub にログインし、[開発版のビルド一覧](https://github.com/sumeshi/roughsearch/actions/workflows/publish-binary-pypi.yaml?query=branch%3Adevelop)から成功したビルドを開きます。**Artifacts** からお使いの OS 用の `packages-*` をダウンロードし、展開したフォルダーで次のコマンドを実行します。
 
 ```sh
 python -m pip install --find-links=. --only-binary=roughsearch "roughsearch[core]==0.2.0a3"
 ```
 
-`[core]` を指定すると、[日本語辞書](docs/index.md#辞書の選択)の SudachiDict Core もインストールされます。Rust と uv があれば[ソースからビルド](docs/index.md#開発と計測)できます。
+## 記事のタイトルで検索する
 
-### 2. リストを検索する
-
-`rank()` に検索語と記事タイトルのリストを渡すと、一致したタイトルがスコアの高い順に返ります。
+辞書のリストを検索するときは、`key` で検索対象を指定します。タイトルだけを検索しても、結果には記事の ID が残ります。
 
 ```python
 import roughsearch as rs
 
-titles = ["申請の承認", "OAuth2の認証エラー", "パスワードの変更"]
+articles = [
+    {"id": 1, "title": "二段階認証の設定"},
+    {"id": 2, "title": "パスワードの変更"},
+]
 
-print(rs.rank("認", titles))
-# ['OAuth2の認証エラー', '申請の承認']
-
-print(rs.rank("にんしょ", titles))
-# ['OAuth2の認証エラー']
+print(rs.rank("にんしょう", articles, key=lambda article: article["title"]))
+# [{'id': 1, 'title': '二段階認証の設定'}]
 ```
 
-「認」で検索すると、前方一致の「認証」が部分一致の「承認」より上位に来ます。読みを「にんしょ」まで入力すると、漢字に変換する前に「認証」に絞り込めます。
+## 検索候補と一致箇所を表示する
 
-### 3. 記事を登録して検索する
-
-同じ文書を繰り返し検索する場合は `Index` を使います。記事を登録すると、`suggest()` で入力候補を、`search()` で一致箇所を含む抜粋を取得できます。
+同じ記事を繰り返し検索するなら、`Index` に登録しておきます。`suggest()` で入力中の候補を、`search()` で一致箇所を含む抜粋を取得できます。
 
 ```python
 from roughsearch import Index
 
 with Index() as index:
-    index.add(1, "申請の承認")
-    index.add(2, "OAuth2の認証エラー")
-    index.add(3, "二段階認証の設定")
+    index.add(1, "二段階認証の設定")
+    index.add(2, "認証コードが届かない")
 
     print(index.suggest("にんしょ"))
     # ['認証']
 
-    for hit in index.search("oauth2 nin"):
+    for hit in index.search("認証 コード"):
         print(hit.id, hit.snippet)
-    # 2 <mark>OAuth2</mark>の<mark>認証</mark>エラー
+    # 2 <mark>認証コード</mark>が届かない
 ```
 
-`Index()` はメモリ上にインデックスを作ります。次回の起動時にも使うには、`Index("articles.index")` のように保存先を指定します。
+次回の起動時も同じ文書を検索するには、`Index("articles.index")` のように保存先を指定します。
 
-## 形態素解析
-
-`tokenize()` で単語に分割し、`nouns()` で名詞だけを取り出せます。`OAuth2` や `Node.js` は一語として扱います。
+## 日本語の文章から名詞を取り出す
 
 ```python
 import roughsearch as rs
 
-text = "OAuth2で認証する"
-print(rs.tokenize(text))  # ['OAuth2', 'で', '認証', 'する']
-print(rs.nouns(text))     # ['OAuth2', '認証']
-print(rs.reading("認証"))  # ニンショウ
+text = "東京で電車に乗る。"
+print(rs.nouns(text))     # ['東京', '電車']
+print(rs.tokenize(text))  # ['東京', 'で', '電車', 'に', '乗る', '。']
+print(rs.reading("東京"))  # トウキョウ
 ```
 
 ## ブラウザで試す
 
-[デモ](demo/README.md)では、入力した文章と青空文庫の小説 10 作品から選んだ 100 件の抜粋を同時に検索できます。
-宮沢賢治『ポラーノの広場』で「青」を検索すると、完全一致の「青」は濃く、前方一致の「青い」は薄く表示されます。
+Python をインストールせずに、自分の文章や青空文庫の小説から選んだ 100 件の抜粋を検索できます。単語ごとに色が付き、検索語との一致度が高いほど濃く表示されます。
 
-GitHub にログインし、[ブラウザ版のビルド一覧](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml?query=branch%3Adevelop)で成功した実行を開きます。`roughsearch-offline` をダウンロードして展開し、`roughsearch-playground.html` をブラウザで開いてください。
+GitHub にログインし、[ブラウザ版のビルド一覧](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml?query=branch%3Adevelop)から成功したビルドを開きます。**Artifacts** の `roughsearch-offline` をダウンロードして展開し、`roughsearch-playground.html` を開きます。
 
-[<img src="docs/token-search.png" alt="「青」で検索した本文のハイライトと小説の検索結果" width="600">](docs/token-search.png)
+[<img src="docs/token-search.png" alt="「青」と「青い」の一致箇所と小説の検索結果" width="560">](docs/token-search.png)
 
-## ドキュメント
+## 検索速度の目安
 
-- **検索**　[文字列の照合](docs/index.md#文字列の照合) · [リストや辞書の検索](docs/index.md#一時的な検索) · [検索モード](docs/index.md#検索モード) · [検索順位](docs/index.md#順位と検索理由)
-- **インデックス**　[保存と一括更新](docs/index.md#保存と一括更新) · [絞り込み](docs/index.md#絞り込みと検索結果) · [集計とページ送り](docs/index.md#集計とページ送り)
-- **テキスト処理**　[日本語の解析](docs/index.md#日本語の解析) · [用語の抽出と置換](docs/index.md#辞書による抽出と置換) · [重複候補の検出](docs/index.md#重複候補の検出)
-- **DuckDB 版**　[Python クライアント、CLI、HTTP API](docs/duckdb-ja.md)
+短い例文を `Index` に登録し、「認証」で検索して上位 10 件の抜粋を取得しました。検索時間は初回を除く 30 回の中央値です。
+
+| 文書数 | 登録時間 | 検索時間 | 最大メモリ使用量 |
+| ---: | ---: | ---: | ---: |
+| 10,000 | 1.11 s | 0.43 ms | 141 MiB |
+| 100,000 | 9.68 s | 1.31 ms | 151 MiB |
+
+Linux（4 vCPU）、Python 3.13、Core 辞書で[計測](benchmarks/measure.py)しました。メモリ使用量は計測中に観測したプロセス全体の最大値です。文書の長さや検索語によって結果は変わります。
 
 ## ライセンス
 

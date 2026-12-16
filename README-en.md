@@ -1,105 +1,116 @@
 # Roughsearch
 
-<img src="docs/roughsearch.svg" alt="Roughsearch" width="400">
+<img src="docs/roughsearch.svg" alt="Roughsearch" width="340">
 
-[日本語](README.md) · [Python API (Japanese)](docs/index.md) · [Browser demo](#browser-demo)
+[日本語](README.md)
 
-Roughsearch is a **Python library for searching Japanese and English text together**.
-For example, the query `oauth2 nin` finds the article “OAuth2の認証エラー” because `nin` is the start of the reading of 認証 (*ninshou*).
+Roughsearch is a Python library for searching text in Japanese or English. You can search lists and documents without running a search server.
 
-[Sudachi.rs](https://github.com/WorksApplications/sudachi.rs) handles Japanese tokenization and [Tantivy](https://github.com/quickwit-oss/tantivy) provides full-text search. Both run inside the Python process, so you can use Roughsearch without a search server.
+Pass a query and a list to `rank()` to get the matching items in order of relevance.
 
-## Features
+```python
+import roughsearch as rs
 
-- **Readings and spelling variants.** Find 認証 by typing にんしょう or `ninshou`. Search ignores differences in case and character width.
-- **Fuzzy search.** Set `fuzzy=True` to find `Python` even when someone types `pyhton`.
-- **Suggestions and highlighting.** Complete a partial reading and highlight matches in the original text.
-- **Japanese text analysis.** Split text into words, inspect readings and parts of speech, or extract just the nouns.
+titles = ["申請の承認", "二段階認証の設定", "パスワードの変更"]
 
-## Quick start
+print(rs.rank("認", titles))
+# ['二段階認証の設定', '申請の承認']
 
-### 1. Install Roughsearch
+print(rs.rank("にんしょ", titles))
+# ['二段階認証の設定']
 
-The development build requires Python 3.11 or later. Prebuilt wheels include the Rust extension.
+print(rs.rank("ninshou", titles))
+# ['二段階認証の設定']
+```
 
-1. Sign in to GitHub and open a successful [wheel build](https://github.com/sumeshi/roughsearch/actions/workflows/publish-binary-pypi.yaml?query=branch%3Adevelop).
-2. Under **Artifacts**, download the `packages-*` archive for your operating system and extract it.
-3. Run this command in the extracted directory.
+The query 認 ranks 認証 above 承認 because the character occurs at the start of the word. You can also type the beginning of a Japanese reading in kana or romaji.
+
+Use `fuzzy=True` to allow typos.
+
+```python
+import roughsearch as rs
+
+titles = ["Reset your password", "Update your profile"]
+print(rs.rank("pasword", titles, fuzzy=True))
+# ['Reset your password']
+```
+
+## Installation
+
+The examples use Python 3.11 or later and the Roughsearch development build (0.2.0a3).
+
+Sign in to GitHub and open a successful [development build](https://github.com/sumeshi/roughsearch/actions/workflows/publish-binary-pypi.yaml?query=branch%3Adevelop). Under **Artifacts**, download the `packages-*` archive for your operating system. Extract it and run this command in the extracted folder.
 
 ```sh
 python -m pip install --find-links=. --only-binary=roughsearch "roughsearch[core]==0.2.0a3"
 ```
 
-The `[core]` extra installs the SudachiDict Core dictionary. Use `[small]` for a smaller dictionary or `[full]` for more proper names. To [build from source](docs/index.md#開発と計測), use Rust 1.91 or later and [uv](https://docs.astral.sh/uv/).
+## Search a list of articles
 
-### 2. Search a list
-
-Pass a query and a list of article titles to `rank()`. It returns the matching titles in descending score order.
+Use `key` to choose which field to search. Each result is the original dictionary, so you still have the article ID.
 
 ```python
 import roughsearch as rs
 
-titles = ["申請の承認", "OAuth2の認証エラー", "パスワードの変更"]
+articles = [
+    {"id": 1, "title": "二段階認証の設定"},
+    {"id": 2, "title": "パスワードの変更"},
+]
 
-print(rs.rank("認", titles))
-# ['OAuth2の認証エラー', '申請の承認']
-
-print(rs.rank("にんしょ", titles))
-# ['OAuth2の認証エラー']
+print(rs.rank("にんしょう", articles, key=lambda article: article["title"]))
+# [{'id': 1, 'title': '二段階認証の設定'}]
 ```
 
-For 認, the prefix match in 認証 ranks above the substring match in 承認. Typing the partial reading にんしょ narrows the results to 認証 before the user converts the input to kanji.
+## Show suggestions and highlight matches
 
-### 3. Index and search articles
-
-Use `Index` to run multiple queries over the same documents. Once you add the articles, `suggest()` offers completions and `search()` returns hits with highlighted snippets.
+For repeated searches, add your articles to an `Index` once. Use `suggest()` for completions as you type and `search()` for highlighted snippets.
 
 ```python
 from roughsearch import Index
 
 with Index() as index:
-    index.add(1, "申請の承認")
-    index.add(2, "OAuth2の認証エラー")
-    index.add(3, "二段階認証の設定")
+    index.add(1, "二段階認証の設定")
+    index.add(2, "認証コードが届かない")
 
     print(index.suggest("にんしょ"))
     # ['認証']
 
-    for hit in index.search("oauth2 nin"):
+    for hit in index.search("認証 コード"):
         print(hit.id, hit.snippet)
-    # 2 <mark>OAuth2</mark>の<mark>認証</mark>エラー
+    # 2 <mark>認証コード</mark>が届かない
 ```
 
-`Index()` builds an in-memory index. Pass a directory such as `Index("articles.index")` to reuse it across runs.
+To keep the documents between runs, specify a directory with `Index("articles.index")`.
 
-## Japanese text analysis
-
-Use `tokenize()` to split text into words and `nouns()` to extract only the nouns. Identifiers such as `OAuth2` and `Node.js` stay intact.
+## Extract nouns from Japanese text
 
 ```python
 import roughsearch as rs
 
-text = "OAuth2で認証する"
-print(rs.tokenize(text))  # ['OAuth2', 'で', '認証', 'する']
-print(rs.nouns(text))     # ['OAuth2', '認証']
-print(rs.reading("認証"))  # ニンショウ
+text = "東京で電車に乗る。"
+print(rs.nouns(text))     # ['東京', '電車']
+print(rs.tokenize(text))  # ['東京', 'で', '電車', 'に', '乗る', '。']
+print(rs.reading("東京"))  # トウキョウ
 ```
 
-## Browser demo
+## Try it in your browser
 
-The [playground](demo/README.md) searches your text and 100 passages from ten works of Japanese fiction in Aozora Bunko.
-Search for 青 in Kenji Miyazawa’s *ポラーノの広場* to see the exact match 青 highlighted more strongly than the prefix match 青い.
+Search your own text and 100 passages from Japanese fiction in Aozora Bunko without installing Python. The demo colors individual words and shows stronger matches in darker shades.
 
-Sign in to GitHub and open a successful [browser build](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml?query=branch%3Adevelop). Download and extract `roughsearch-offline`, then open `roughsearch-playground.html` in your browser.
+Sign in to GitHub and open a successful [browser build](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml?query=branch%3Adevelop). Download `roughsearch-offline` from **Artifacts**, extract it and open `roughsearch-playground.html`.
 
-[<img src="docs/token-search.png" alt="Matches for 青 in the editor and ranked passages" width="600">](docs/token-search.png)
+[<img src="docs/token-search.png" alt="Highlights for 青 and 青い and matching passages" width="560">](docs/token-search.png)
 
-## Documentation
+## Performance
 
-- **Search** (Japanese) · [String matching](docs/index.md#文字列の照合) · [Lists and dictionaries](docs/index.md#一時的な検索) · [Search modes](docs/index.md#検索モード) · [Ranking](docs/index.md#順位と検索理由)
-- **Indexing** (Japanese) · [Storage and bulk updates](docs/index.md#保存と一括更新) · [Filters](docs/index.md#絞り込みと検索結果) · [Facets and pagination](docs/index.md#集計とページ送り)
-- **Text processing** (Japanese) · [Japanese analysis](docs/index.md#日本語の解析) · [Term extraction and replacement](docs/index.md#辞書による抽出と置換) · [Duplicate detection](docs/index.md#重複候補の検出)
-- **DuckDB** · [Python client, CLI and HTTP API](docs/duckdb.md)
+We indexed short synthetic documents and searched for 認証, retrieving the top ten results with snippets. Search times are medians of 30 runs after one warm-up query.
+
+| Documents | Indexing time | Search time | Peak memory |
+| ---: | ---: | ---: | ---: |
+| 10,000 | 1.11 s | 0.43 ms | 141 MiB |
+| 100,000 | 9.68 s | 1.31 ms | 151 MiB |
+
+[Measured](benchmarks/measure.py) on Linux with 4 vCPUs, Python 3.13 and the Core dictionary. Peak memory is the sampled RSS of the entire process. Results vary with document length and query.
 
 ## License
 
