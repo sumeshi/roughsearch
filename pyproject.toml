@@ -38,6 +38,7 @@ dev = [
     "black>=24.0",
     "mypy>=1.9",
     "ruff>=0.4",
+    "types-tqdm>=4.70.0.20261216",
 ]
 
 [build-system]

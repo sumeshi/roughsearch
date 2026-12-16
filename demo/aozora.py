@@ -64,7 +64,7 @@ def download(title):
     main, sep, _ = text.rpartition("\n底本：")
     if not sep:
         raise ValueError("missing publication notes")
-    parts = re.split(r"^-{10,}$", main, maxsplit=2, flags=re.M)
+    parts = re.split(r"^-{10,}$", main, maxsplit=2, flags=re.MULTILINE)
     body = parts[-1] if len(parts) == 3 else main.split(book["author"], 1)[1]
     return re.sub(r"《[^》\n]*》|［＃[^］\n]*］|｜", "", body).strip("\n")
 
@@ -72,7 +72,7 @@ def download(title):
 def verify_demo(check_search=False):
     with (ROOT / "documents.tsv").open(encoding="utf-8", newline="") as f:
         rows = list(csv.reader(f, delimiter="\t"))
-    if len(rows) != 100 or set(t for t, _ in rows) != set(BOOKS):
+    if len(rows) != 100 or {t for t, _ in rows} != set(BOOKS):
         raise ValueError("unexpected sample list")
     for title in BOOKS:
         original = download(title)

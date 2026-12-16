@@ -1,5 +1,5 @@
 import io
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from runpy import run_path
 from zipfile import ZipFile
@@ -109,7 +109,7 @@ def test_auto_relaxation_and_negatives():
 
 
 def test_diversity_and_decay():
-    now = datetime(2025, 1, 10, tzinfo=timezone.utc)
+    now = datetime(2025, 1, 10, tzinfo=UTC)
     with rs.Index() as index:
         index.add("old", "駅の案内", metadata={"date": "2024-01-01", "priority": 1})
         index.add("new", "駅の案内", metadata={"date": "2025-01-10", "priority": 0})
@@ -132,6 +132,13 @@ def test_rrf():
     assert rs.fuse(["a", "a", "b"], ["b", "a"], weights=[0, 1]) == ["b", "a"]
     with pytest.raises(ValueError):
         rs.fuse([], weights=[])
+
+
+def test_source_definition_citations():
+    benchmark = run_path(str(ROOT / "benchmarks/retrieval.py"))
+    ranks = benchmark["check_sources"]()
+    assert len(ranks) == 10
+    assert all(1 <= rank <= 5 for rank in ranks)
 
 
 def test_corpus():

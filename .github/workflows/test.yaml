@@ -41,6 +41,12 @@ jobs:
       - name: Run Tests
         run: uv run --locked pytest
 
+      - name: Check Python
+        if: matrix.python-version == '3.15'
+        run: |
+          uv run --locked ruff check .
+          uv run --locked mypy src/roughsearch
+
       - name: Check Rust
         if: matrix.python-version == '3.15'
         run: |

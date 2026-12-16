@@ -1,3 +1,4 @@
+import itertools
 from html import escape
 
 import pytest
@@ -63,7 +64,7 @@ def test_fuzzy_and_direct_tiers():
         rs.score("nin", text)
         for text in ["nin", "ninja", "ニン", "認証", "winning", "Python"]
     ]
-    assert all(a > b for a, b in zip(scores, scores[1:]))
+    assert all(a > b for a, b in itertools.pairwise(scores))
 
 
 def test_each_match_has_its_own_weight_before_document_ranking():
@@ -119,5 +120,5 @@ def test_multiple_and_nearby_words_score_higher():
         index.upsert_many(enumerate(docs))
         assert index.search_ids(q) == [0, 1, 2, 3]
     scores = [rs.score(q, d) for d in docs]
-    assert all(a > b for a, b in zip(scores, scores[1:]))
+    assert all(a > b for a, b in itertools.pairwise(scores))
     assert rs.score(q, "Python API", mode="any") > rs.score(q, "Python", mode="any")

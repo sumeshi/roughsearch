@@ -20,7 +20,7 @@ def field_prefix(key: str) -> str:
     return "[" + json.dumps(key, ensure_ascii=False) + ", "
 
 
-def _number(value: int | float) -> str:
+def _number(value: float) -> str:
     # Compare int and float on the same decimal scale, including integers
     # above 2**53. Terminate before 0 (after 9 for negatives) to order 1 < 1.01.
     if isinstance(value, float) and not math.isfinite(value):

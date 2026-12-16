@@ -619,6 +619,7 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "roughsearch", extra = ["duckdb", "small"] },
     { name = "ruff" },
+    { name = "types-tqdm" },
 ]
 dictionary = [
     { name = "roughsearch", extra = ["core"] },
@@ -654,6 +655,7 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=0.23" },
     { name = "roughsearch", extras = ["duckdb", "small"] },
     { name = "ruff", specifier = ">=0.4" },
+    { name = "types-tqdm", specifier = ">=4.70.0.20261216" },
 ]
 dictionary = [{ name = "roughsearch", extras = ["core"] }]
 test = [
@@ -769,6 +771,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/68/5d/76f17d96e65e5f163a14e16be5e52e6b86aab549c9fd36a016e731256081/tqdm-4.70.2.tar.gz", hash = "sha256:ade66c02b42aad5b97ae4ac56d6a3811e1bba404be081ae325e95d510f39079c", size = 167685, upload-time = "2026-12-15T20:49:40.688Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/62/3b/1be88874b4a3ba59026e1eb28bf3a1e9b56641162e86cbfd38baeb3282d9/tqdm-4.70.2-py3-none-any.whl", hash = "sha256:5420da0446299e28e4ffacbf567e78f76c304202c830ce2d8333284137ec592e", size = 80326, upload-time = "2026-12-15T20:49:39.306Z" },
+]
+
+[[package]]
+name = "types-tqdm"
+version = "4.70.0.20261216"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/38/44/3a8084b10dc21f4ab88012e12635839b67fee684391a15cec596f844a7de/types_tqdm-4.70.0.20261216.tar.gz", hash = "sha256:1a4218e807228734ff35f420cc740d57aa1fa471956dc627484cbff285376f68", size = 20190, upload-time = "2026-12-16T12:57:09.535Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/3c/50/610d654c338533ac01ae72b8a01401eccf81cb9725d250130f09e7c79ebf/types_tqdm-4.70.0.20261216-py3-none-any.whl", hash = "sha256:25ed825e545b89625c37a77175ee3551cfc2cbaa0257d4f4f6da98f919f32578", size = 25587, upload-time = "2026-12-16T12:57:08.117Z" },
 ]
 
 [[package]]

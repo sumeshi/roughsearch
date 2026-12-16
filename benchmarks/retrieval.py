@@ -3,6 +3,7 @@
 import argparse
 import json
 import math
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -132,8 +133,8 @@ def evaluate(search, queries, repeat):
 def compare_meili(binary, rows, queries, repeat):
     """Only start an isolated temporary server on loopback."""
     import socket
-    from urllib.request import Request, urlopen
     from urllib.error import URLError
+    from urllib.request import Request, urlopen
 
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -147,76 +148,75 @@ def compare_meili(binary, rows, queries, repeat):
         with urlopen(req, timeout=5) as response:
             return json.load(response)
 
-    with tempfile.TemporaryDirectory() as tmp:
-        with subprocess.Popen(
-            [
-                str(binary.resolve()),
-                "--http-addr",
-                host,
-                "--no-analytics",
-                "--log-level",
-                "ERROR",
-            ],
-            cwd=tmp,
-            stdout=subprocess.DEVNULL,
-        ) as proc:
-            try:
-                deadline = time.monotonic() + 45
-                while proc.poll() is None:
-                    try:
-                        version = api("/version")
-                        break
-                    except URLError:
-                        if time.monotonic() > deadline:
-                            raise
-                        time.sleep(0.1)
-                else:
-                    raise RuntimeError("Meilisearch stopped during startup")
-                print(
-                    "Meilisearch",
-                    version["pkgVersion"],
-                    "default settings, localhost HTTP",
-                )
-
-                def wait(task):
-                    while time.monotonic() < deadline:
-                        status = api("/tasks/" + str(task["taskUid"]))
-                        if status["status"] == "succeeded":
-                            return
-                        if status["status"] in ("failed", "canceled"):
-                            raise RuntimeError(status)
-                        time.sleep(0.05)
-                    raise TimeoutError("Meilisearch indexing timed out")
-
-                wait(
-                    api(
-                        "/indexes/roughsearch/documents?primaryKey=id",
-                        [
-                            dict(id=id, title=title, body=body)
-                            for id, title, body in rows
-                        ],
-                    )
-                )
-
-                def search(q):
-                    result = api(
-                        "/indexes/roughsearch/search",
-                        {
-                            "q": q,
-                            "limit": 10,
-                            "attributesToSearchOn": ["title", "body"],
-                            "attributesToRetrieve": ["id"],
-                        },
-                    )
-                    return [h["id"] for h in result["hits"]]
-
-                evaluate(search, queries, repeat)
-            finally:
-                proc.terminate()
+    with tempfile.TemporaryDirectory() as tmp, subprocess.Popen(
+        [
+            str(binary.resolve()),
+            "--http-addr",
+            host,
+            "--no-analytics",
+            "--log-level",
+            "ERROR",
+        ],
+        cwd=tmp,
+        stdout=subprocess.DEVNULL,
+    ) as proc:
+        try:
+            deadline = time.monotonic() + 45
+            while proc.poll() is None:
                 try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
+                    version = api("/version")
+                    break
+                except URLError:
+                    if time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.1)
+            else:
+                raise RuntimeError("Meilisearch stopped during startup")
+            print(
+                "Meilisearch",
+                version["pkgVersion"],
+                "default settings, localhost HTTP",
+            )
+
+            def wait(task):
+                while time.monotonic() < deadline:
+                    status = api("/tasks/" + str(task["taskUid"]))
+                    if status["status"] == "succeeded":
+                        return
+                    if status["status"] in ("failed", "canceled"):
+                        raise RuntimeError(status)
+                    time.sleep(0.05)
+                raise TimeoutError("Meilisearch indexing timed out")
+
+            wait(
+                api(
+                    "/indexes/roughsearch/documents?primaryKey=id",
+                    [
+                        {"id": id, "title": title, "body": body}
+                        for id, title, body in rows
+                    ],
+                )
+            )
+
+            def search(q):
+                result = api(
+                    "/indexes/roughsearch/search",
+                    {
+                        "q": q,
+                        "limit": 10,
+                        "attributesToSearchOn": ["title", "body"],
+                        "attributesToRetrieve": ["id"],
+                    },
+                )
+                return [h["id"] for h in result["hits"]]
+
+            evaluate(search, queries, repeat)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
 
 
 def check_sources():
@@ -244,7 +244,15 @@ def check_sources():
                 index.add_file(file, max_chars=1000, overlap=100)
         for query, name in targets:
             source = sources[name]
-            pos = source.index(query + "(")
+            # Generic functions may have type parameters after the name.
+            definition = re.search(
+                rf"^[ \t]*(?:pub )?({re.escape(query)})\s*[(\[<]",
+                source,
+                re.MULTILINE,
+            )
+            if definition is None:
+                raise ValueError(f"missing definition for {query} in {name}")
+            pos = definition.start(1)
             line = source.count("\n", 0, pos) + 1
             hits = index.search(
                 query, mode="auto", limit=5, max_chars=4000, diversify=True
@@ -257,7 +265,7 @@ def check_sources():
                 if (
                     path == name
                     and hit.line_start <= line <= hit.line_end
-                    and query + "(" in hit.content
+                    and hit.start <= pos and definition.end() <= hit.end
                 ):
                     rank = i
                     break
@@ -273,6 +281,8 @@ def check_sources():
             "of",
             len(ranks),
         )
+
+    return ranks
 
 
 def replay(events, mode="auto", limit=10, max_chars=4000):
@@ -446,10 +456,11 @@ def main():
             def literal(q):
                 proc = subprocess.run(
                     ["rg", "-niF", "-m", "10", "--", q, str(path)],
+                    check=False,  # ripgrep returns 1 when there are no matches.
                     capture_output=True,
                     text=True,
                 )
-                if proc.returncode > 1:
+                if proc.returncode not in (0, 1):
                     proc.check_returncode()
                 return [
                     rows[int(line.split(":", 1)[0]) - 1][0]

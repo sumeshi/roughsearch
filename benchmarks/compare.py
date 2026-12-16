@@ -50,7 +50,7 @@ def compare(root, count):
         )
         for i in range(count)
     ]
-    documents = [dict(id=key, title=title, body=body) for key, title, body in rows]
+    documents = [{"id": key, "title": title, "body": body} for key, title, body in rows]
     print(f"{count} documents, top 10 with snippets, median of 30 warm searches")
     with Client(str(root / "docs.duckdb"), language="ja", create=True) as client:
         measure(

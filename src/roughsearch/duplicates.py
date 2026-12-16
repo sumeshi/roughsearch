@@ -5,24 +5,23 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import Generic, Literal, TypeVar, Unpack
+from typing import Literal, Unpack
 
 from roughsearch.analysis import Analyzer, AnalyzerOptions
 from roughsearch.matcher import _keyed
 from roughsearch.text import _KANJI, _cosine, _counts, _katakana, normalize
 
-_T = TypeVar("_T")
 Reason = Literal["exact", "normalized", "company", "reading", "tokens"]
 _COMPANY = r"株式会社|有限会社|合同会社|[（(][株有同][）)]|[㈱㈲㍿]"
 _AFFIX = re.compile(rf"^(?:{_COMPANY})\s*|\s*(?:{_COMPANY})$")
 
 
 @dataclass(frozen=True, slots=True)
-class Duplicate(Generic[_T]):
+class Duplicate[T]:
     """One candidate pair, with the original items and zero-based positions."""
 
-    left: _T
-    right: _T
+    left: T
+    right: T
     left_index: int
     right_index: int
     score: float
@@ -54,24 +53,24 @@ def _compare(a: _Features, b: _Features) -> tuple[float, Reason]:
     return _cosine(a.counts, b.counts), "tokens"
 
 
-def duplicates(
-    items: Iterable[_T],
+def duplicates[T](
+    items: Iterable[T],
     *,
-    key: Callable[[_T], str] | None = None,
+    key: Callable[[T], str] | None = None,
     threshold: float = 0.85,
     company_names: bool = True,
     readings: bool = True,
     **options: Unpack[AnalyzerOptions],
-) -> list[Duplicate[_T]]:
+) -> list[Duplicate[T]]:
     """Find candidate pairs by spelling, company affixes, reading or token cosine."""
     if not 0 < threshold <= 1:
         raise ValueError("threshold must be in (0, 1]")
     analyzer = Analyzer(**options)
-    records: list[tuple[_T, _Features]] = []
+    records: list[tuple[T, _Features]] = []
     names: dict[str, list[int]] = defaultdict(list)
     sounds: dict[str, list[int]] = defaultdict(list)
     postings: dict[str, list[int]] = defaultdict(list)
-    found: list[Duplicate[_T]] = []
+    found: list[Duplicate[T]] = []
     for i, (item, raw) in enumerate(_keyed(items, key)):
         # Match user dictionary surfaces before NFKC and case folding.
         surface = raw.strip()

@@ -1,5 +1,6 @@
-import pytest
 import threading
+
+import pytest
 
 pytest.importorskip("duckdb")
 
@@ -11,8 +12,8 @@ from roughsearch.analyzers.ja_sudachi import (
     _kanji_aliases,
     _katakana_to_romaji,
     _romaji_from_normalized_form,
-    _split_for_sudachi,
     _should_index_morpheme,
+    _split_for_sudachi,
 )
 from roughsearch.core import inspect_analysis
 

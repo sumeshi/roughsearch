@@ -1,3 +1,5 @@
+import itertools
+
 from roughsearch import Index
 
 
@@ -8,7 +10,7 @@ def test_match_tiers_and_pagination():
         index.upsert_many((text, text) for text in reversed(expected))
         hits = index.search("ＮＩＮ")
         assert [hit.id for hit in hits] == expected
-        assert all(a.score > b.score for a, b in zip(hits, hits[1:]))
+        assert all(a.score > b.score for a, b in itertools.pairwise(hits))
         assert index.search_ids("nin", limit=2, offset=1) == expected[1:3]
         assert index.search("nin", limit=2, offset=3) == hits[3:]
 

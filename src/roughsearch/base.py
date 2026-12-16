@@ -8,7 +8,21 @@ from roughsearch.search.query import SearchResponse
 
 class BaseClient(ABC):
     @abstractmethod
-    def add(self, id: str, title: str, body: str, **kwargs: Any) -> Any:
+    def add(
+        self,
+        id: str,
+        title: str,
+        body: str,
+        *,
+        reindex: bool = False,
+        language: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        source_uri: str | None = None,
+        parent_id: str | None = None,
+        chunk_id: str | None = None,
+        chunk_index: int = 0,
+        heading_path: str | None = None,
+    ) -> None | dict[str, Any]:
         raise NotImplementedError
 
     @abstractmethod

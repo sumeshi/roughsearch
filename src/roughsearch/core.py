@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from importlib.metadata import PackageNotFoundError, version
-from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+from collections import Counter
+from collections.abc import Iterable
+from concurrent.futures import ThreadPoolExecutor
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -40,7 +41,7 @@ def detect_language(db_path: str) -> str | None:
         finally:
             conn.close()
         return row[0] if row else None
-    except Exception:
+    except (duckdb.Error, OSError):
         return None
 
 
@@ -350,7 +351,7 @@ class Client(BaseClient):
             raise NotADirectoryError(f"path is not a directory: {base}")
         file_paths = self._collect_paths(base, glob)
         documents: list[dict[str, Any]] = []
-        iterator = file_paths
+        iterator: Iterable[Path] = file_paths
         if progress:
             from tqdm import tqdm
 

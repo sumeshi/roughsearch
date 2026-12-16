@@ -63,12 +63,12 @@ def test_service_page(tmp_path):
             "price": {"lte": 10000},
             "date": {"gte": "2026-01-01", "lt": "2026-02-01"},
         }
-        options = dict(
-            filters=filters,
-            facets=["brand", "category", "missing"],
-            group_by="article",
-            limit=1,
-        )
+        options = {
+            "filters": filters,
+            "facets": ["brand", "category", "missing"],
+            "group_by": "article",
+            "limit": 1,
+        }
         page = index.search_page(q, **options)
         assert page.total == index.count(q, filters=filters) == 3
         assert page.group_count == 2

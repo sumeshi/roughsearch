@@ -3,18 +3,16 @@
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from heapq import nlargest
 from operator import itemgetter
-from typing import TypeVar, Unpack
+from typing import Unpack
 
 from roughsearch._native import NativeMatcher, NativeQuery
 from roughsearch.analysis import Analyzer, AnalyzerOptions, Dictionary, PathArg
 from roughsearch.index import Match, SearchMode
 
-_T = TypeVar("_T")
 
-
-def _keyed(
-    items: Iterable[_T], key: Callable[[_T], str] | None
-) -> Iterator[tuple[_T, str]]:
+def _keyed[T](
+    items: Iterable[T], key: Callable[[T], str] | None
+) -> Iterator[tuple[T, str]]:
     if isinstance(items, (str, bytes, Mapping)):
         raise TypeError("items must be an iterable of records or strings")
     for item in items:
@@ -53,13 +51,13 @@ class Matcher:
     def score(self, text: str) -> float:
         return self._native.score(text)
 
-    def rank(
+    def rank[T](
         self,
-        items: Iterable[_T],
+        items: Iterable[T],
         *,
-        key: Callable[[_T], str] | None = None,
+        key: Callable[[T], str] | None = None,
         limit: int | None = None,
-    ) -> list[_T]:
+    ) -> list[T]:
         """Return matching items by descending score, preserving ties in input order."""
         if limit is not None and limit < 0:
             raise ValueError("limit must be non-negative")
@@ -92,14 +90,14 @@ def match(query: str, text: str, **options: Unpack[MatcherOptions]) -> bool:
     return Matcher(query, **options).match(text)
 
 
-def rank(
+def rank[T](
     query: str,
-    items: Iterable[_T],
+    items: Iterable[T],
     *,
-    key: Callable[[_T], str] | None = None,
+    key: Callable[[T], str] | None = None,
     limit: int | None = None,
     **options: Unpack[MatcherOptions],
-) -> list[_T]:
+) -> list[T]:
     """Score one pass over an iterable without constructing an index."""
     return Matcher(query, **options).rank(items, key=key, limit=limit)
 

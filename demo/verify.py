@@ -1,5 +1,6 @@
 """Exercise the built demo in a headless browser, including network-free input."""
 
+import itertools
 import shutil
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -53,7 +54,7 @@ def check(browser: Browser, url: str, standalone: bool) -> None:
     colors = tokens.evaluate_all(
         "els => els.map(t => getComputedStyle(t).backgroundColor)"
     )
-    assert all(a != b for a, b in zip(colors, colors[1:]))
+    assert all(a != b for a, b in itertools.pairwise(colors))
     assert tokens.first.evaluate("t => getComputedStyle(t).display") == "inline"
     tokens.first.focus()
     page.keyboard.press("ArrowRight")

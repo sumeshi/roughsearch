@@ -6,16 +6,14 @@ import math
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
-from typing import TYPE_CHECKING, TypeVar
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .index import Hit
 
-Id = TypeVar("Id", str, int)
 
-
-def fuse(
+def fuse[Id: (str, int)](
     *rankings: Iterable[Id],
     method: str = "rrf",
     k: int = 60,
@@ -64,11 +62,11 @@ class Recency:
         if isinstance(value, str):
             stamp = datetime.fromisoformat(value)
         elif type(value) in (float, int):
-            stamp = datetime.fromtimestamp(value, timezone.utc)
+            stamp = datetime.fromtimestamp(value, UTC)
         else:
             raise ValueError("expected ISO date or Unix seconds")
         if stamp.tzinfo is None:
-            stamp = stamp.replace(tzinfo=timezone.utc)
+            stamp = stamp.replace(tzinfo=UTC)
         age = max(timedelta(), now - stamp)
         return self.weight * 2 ** (-(age / self.half_life))
 
@@ -111,9 +109,9 @@ def select(
     importance: str | None,
 ) -> list[Hit]:
     if recency or importance:
-        now = (recency.now if recency else None) or datetime.now(timezone.utc)
+        now = (recency.now if recency else None) or datetime.now(UTC)
         if now.tzinfo is None:
-            now = now.replace(tzinfo=timezone.utc)
+            now = now.replace(tzinfo=UTC)
 
         def boost(hit: Hit) -> Hit:
             factor = 1.0

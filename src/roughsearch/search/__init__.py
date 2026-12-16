@@ -1,17 +1,15 @@
 """One-off searches over Python iterables."""
 
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Literal, TypeVar
+from typing import Literal
 
 from roughsearch.analysis import Dictionary, PathArg
 from roughsearch.index import Index, SearchMode
 
-_T = TypeVar("_T", bound=str | Mapping[str, object])
 
-
-def search(
+def search[T: str | Mapping[str, object]](
     query: str,
-    documents: Iterable[_T],
+    documents: Iterable[T],
     *,
     fields: Sequence[str] | None = None,
     limit: int = 20,
@@ -21,7 +19,7 @@ def search(
     variants: bool = True,
     dictionary: Dictionary = "auto",
     user_dict: PathArg | None = None,
-) -> list[_T]:
+) -> list[T]:
     """Return the original strings or mappings, ranked by a temporary index."""
     if isinstance(documents, (str, bytes, Mapping)):
         raise TypeError("documents must be an iterable of strings or mappings")
@@ -31,7 +29,7 @@ def search(
         or not all(isinstance(k, str) for k in fields)
     ):
         raise ValueError("fields must be a non-empty sequence of field names")
-    items: list[_T] = []
+    items: list[T] = []
 
     def rows() -> Iterable[tuple[int, str, str]]:
         for i, item in enumerate(documents):
