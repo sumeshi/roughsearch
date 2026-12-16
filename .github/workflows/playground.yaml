@@ -26,6 +26,8 @@ jobs:
         with:
           python-version: "3.13"
       - uses: astral-sh/setup-uv@v6
+      - name: Verify all passages against Aozora Bunko before packaging
+        run: python demo/aozora.py --verify-demo
       - name: Install Wasm tools
         run: |
           rustup target add wasm32-unknown-unknown

@@ -45,9 +45,20 @@
 - 萩原朔太郎『[猫町](https://www.aozora.gr.jp/cards/000067/card641.html)』
 - 国木田独歩『[春の鳥](https://www.aozora.gr.jp/cards/000038/card1057.html)』
 
-青空文庫の[作家別作品一覧の保存版](https://github.com/sdy623/aozorabunko/blob/090129cefa11248287ef5d9ac9c562543531c7ef/index_pages/list_person_all_extended_utf8.zip)で「作品著作権フラグ」と「人物著作権フラグ」がともに「なし」の日本語原作を選びました。日本で著作権の保護期間が満了した作品です。翻訳や現代語訳は含みません。
+### 青空文庫の原文で検索する
 
-同じ保存版のテキストファイルから、語句や表記を変えずに抜粋し、ルビ、入力者注、行頭の字下げを除きました。初期表示の『ポラーノの広場』では段落の改行と字下げを残しています。[底本、入力者などの情報](books.json)は静的サイト版と単一 HTML 版の「出典とライセンス」にも収録しています。
+リポジトリのルートで次のコマンドを実行すると、青空文庫公式の図書カードからテキスト ZIP を取得し、全文から「イーハトーヴォ」を探せます。
+
+```sh
+uv run --locked --no-dev python demo/aozora.py --query いーは
+uv run --locked --no-dev python demo/aozora.py --book 檸檬 --query れもん
+```
+
+全文はメモリ上で扱います。必要な場合だけ `--save polano.txt` を指定すると、ルビと入力者注、書誌情報を除いた本文を UTF-8 で保存します。行番号は整形後の本文に対応します。
+
+取得先は `https://www.aozora.gr.jp/cards/` 以下に限定しています。別のサイトへの転送やミラーへの切り替えは行いません。作品名と著者を確認し、取得したテキストの SHA-256 を表示します。
+
+デモの抜粋は当初、第三者の保存版を経由して選定しました。配布用のビルドでは `python demo/aozora.py --verify-demo` で 10 作品を公式サイトから取得し直し、各抜粋が該当作品に含まれることを空白・改行を除いて照合します。取得や照合に失敗すると配布を中止します。[各作品の底本・入力者・校正者](books.json)もデモに収録しています。
 
 書誌情報は[青空文庫の利用規準](https://www.aozora.gr.jp/guide/kijyunn.html)に従い、青空文庫の作家別作品一覧と各作品ファイルから抜粋・整形しました（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.ja)）。
 
