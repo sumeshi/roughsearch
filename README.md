@@ -31,12 +31,10 @@ print(rs.rank("森", phrases))
 
 ## インストール
 
-このページの例には Python 3.11 以上と Roughsearch の開発版（0.2.0a4）を使います。
-
-GitHub にログインし、[開発版のビルド一覧](https://github.com/sumeshi/roughsearch/actions/workflows/publish-binary-pypi.yaml?query=branch%3Adevelop)から成功したビルドを開きます。**Artifacts** からお使いの OS 用の `packages-*` をダウンロードし、展開したフォルダーで次のコマンドを実行します。
+開発版（0.2.0a4）を使うには、Python 3.11 以上、Rust 1.91 以上、Git が必要です。
 
 ```sh
-python -m pip install --find-links=. --only-binary=roughsearch "roughsearch[core]==0.2.0a4"
+python -m pip install "roughsearch[core] @ git+https://github.com/sumeshi/roughsearch.git@develop"
 ```
 
 `[core]` で日本語辞書も一緒にインストールされます。容量を抑えたい場合は `[small]`、人名や地名などの固有名詞を多く扱う場合は `[full]` を選べます。

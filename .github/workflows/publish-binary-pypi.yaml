@@ -2,8 +2,7 @@ name: Build and test wheels
 
 on:
   push:
-    branches: [develop, main]
-  workflow_dispatch:
+    branches: [main]
 
 permissions:
   contents: read
