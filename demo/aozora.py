@@ -69,13 +69,33 @@ def download(title):
     return re.sub(r"《[^》\n]*》|［＃[^］\n]*］|｜", "", body).strip("\n")
 
 
-def verify_demo():
+def verify_demo(check_search=False):
     with (ROOT / "documents.tsv").open(encoding="utf-8", newline="") as f:
         rows = list(csv.reader(f, delimiter="\t"))
     if len(rows) != 100 or set(t for t, _ in rows) != set(BOOKS):
         raise ValueError("unexpected sample list")
     for title in BOOKS:
-        body = "".join(download(title).split())
+        original = download(title)
+        if check_search and title == "ポラーノの広場":
+            import roughsearch as rs
+
+            with rs.Index() as index:
+                index.add_text(title, original, split="sentence", max_chars=500)
+                for query, expected in [
+                    ("いーは", "イーハトーヴォ"),
+                    ("もりーお", "モリーオ"),
+                    ("青いそら", "青いそら"),
+                ]:
+                    hits = index.search(query, limit=5, mode="auto", max_chars=1200)
+                    if not any(
+                        expected in h.content and original[h.start : h.end] == h.content
+                        for h in hits
+                    ):
+                        raise ValueError(
+                            f"full text search or citation mismatch: {query}"
+                        )
+                    print(query, "matched in official full text", len(hits))
+        body = "".join(original.split())
         samples = [s for t, s in rows if t == title]
         if len(samples) != 10:
             raise ValueError(title)
@@ -88,6 +108,11 @@ def verify_demo():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--check-search",
+        action="store_true",
+        help="Also test full-text retrieval with --verify-demo",
+    )
     parser.add_argument("--verify-demo", action="store_true")
     parser.add_argument("--book", choices=BOOKS, default="ポラーノの広場")
     parser.add_argument("--query", default="いーは")
@@ -96,7 +121,7 @@ def main():
     )
     args = parser.parse_args()
     if args.verify_demo:
-        verify_demo()
+        verify_demo(args.check_search)
         return
     import roughsearch as rs
 
@@ -106,7 +131,7 @@ def main():
             f.write(text)
     with rs.Index() as index:
         index.add_text(args.book, text, split="sentence", max_chars=500)
-        for hit in index.search(args.query, limit=5, max_chars=1200):
+        for hit in index.search(args.query, limit=5, mode="auto", max_chars=1200):
             print(f"{hit.path} L{hit.line_start}–{hit.line_end}", hit.content.strip())
 
 

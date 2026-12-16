@@ -11,6 +11,7 @@ import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import islice
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Self
 
 from roughsearch._native import NativeIndex, NativeQuery
@@ -23,6 +24,8 @@ from roughsearch.metadata import (
     filter_terms,
     metadata_terms,
 )
+from roughsearch.passages import Split, chunks
+from roughsearch.retrieval import Recency, select
 
 if TYPE_CHECKING:
     from roughsearch._native import Cursor, NativeHit, Row
@@ -46,6 +49,38 @@ class Hit:
     metadata: dict[str, Scalar] = field(default_factory=dict, hash=False)
     tags: tuple[str, ...] = ()
     matches: tuple[Match, ...] = ()
+    content: str = field(default="", repr=False)
+    content_offset: int = 0
+    lines_skipped: int = 0
+
+    @property
+    def path(self) -> str | None:
+        value = self.metadata.get("_rs_path")
+        return value if isinstance(value, str) else None
+
+    @property
+    def start(self) -> int:
+        """Character offset of content in the source, including any budget crop."""
+        base = self.metadata.get("_rs_start")
+        return (base if isinstance(base, int) else 0) + self.content_offset
+
+    @property
+    def end(self) -> int:
+        return self.start + len(self.content)
+
+    @property
+    def line_start(self) -> int | None:
+        line = self.metadata.get("_rs_line")
+        return line + self.lines_skipped if isinstance(line, int) else None
+
+    @property
+    def line_end(self) -> int | None:
+        line = self.line_start
+        return (
+            line + self.content.removesuffix("\n").count("\n")
+            if line is not None
+            else None
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +168,14 @@ def _tags(tags: Sequence[str]) -> str:
     return "\n".join(tags)
 
 
+def _user_metadata(metadata: Metadata | None) -> tuple[list[str], list[str]]:
+    if isinstance(metadata, Mapping) and any(
+        isinstance(k, str) and k.startswith("_rs_") for k in metadata
+    ):
+        raise ValueError("_rs_ metadata keys are reserved for source passages")
+    return metadata_terms(metadata)
+
+
 def _row(document: Document) -> Row:
     if not isinstance(document, (tuple, list)) or len(document) not in (2, 3, 4, 5):
         raise ValueError("expected (id, body) or (id, title, body[, metadata[, tags]])")
@@ -140,11 +183,11 @@ def _row(document: Document) -> Row:
         return _key(document[0]), "", document[1], "", [], []
     meta = document[3] if len(document) >= 4 else None
     tags = _tags(document[4]) if len(document) == 5 else ""
-    return _key(document[0]), document[1], document[2], tags, *metadata_terms(meta)
+    return _key(document[0]), document[1], document[2], tags, *_user_metadata(meta)
 
 
 def _hit(row: NativeHit) -> Hit:
-    key, score, title, tags, snippet, meta, reasons = row
+    key, score, title, tags, snippet, meta, reasons, body = row
     return Hit(
         _decode(key),
         score,
@@ -153,6 +196,7 @@ def _hit(row: NativeHit) -> Hit:
         dict(map(json.loads, meta)),
         tuple(tags.split("\n")) if tags else (),
         tuple(Match(*m) for m in reasons),
+        body,
     )
 
 
@@ -215,10 +259,103 @@ class Index:
     ) -> None:
         """Insert or replace one complete document, including its metadata."""
         self._writer.upsert_many(
-            [(_key(id), title, body, _tags(tags), *metadata_terms(metadata))]
+            [(_key(id), title, body, _tags(tags), *_user_metadata(metadata))]
         )
 
     upsert = add
+
+    def add_file(
+        self,
+        path: PathArg,
+        *,
+        encoding: str = "utf-8",
+        split: Split | None = None,
+        max_chars: int = 1200,
+        overlap: int = 0,
+        metadata: Metadata | None = None,
+    ) -> int:
+        """Replace the passages for this file. Only read the file at ingestion."""
+        file = Path(path)
+        if split is None:
+            split = (
+                "markdown"
+                if file.suffix.lower() in (".md", ".markdown")
+                else "paragraph"
+            )
+        return self.add_text(
+            str(file),
+            file.read_text(encoding=encoding),
+            split=split,
+            max_chars=max_chars,
+            overlap=overlap,
+            metadata=metadata,
+        )
+
+    def add_text(
+        self,
+        path: str,
+        text: str,
+        *,
+        split: Split = "paragraph",
+        max_chars: int = 1200,
+        overlap: int = 0,
+        metadata: Metadata | None = None,
+    ) -> int:
+        """Atomically replace a named text. Empty input removes its old passages."""
+        if not isinstance(path, str) or not path:
+            raise ValueError("expected a nonempty source path")
+        if metadata and any(k.startswith("_rs_") for k in metadata):
+            raise ValueError("_rs_ metadata keys are reserved")
+        parts = chunks(text, split=split, max_chars=max_chars, overlap=overlap)
+        digest = hashlib.sha256(
+            json.dumps(
+                [path, text, split, max_chars, overlap], ensure_ascii=False
+            ).encode()
+        ).hexdigest()
+        prefix = f"rs:{digest}:"
+        rows = []
+        for n, part in enumerate(parts):
+            info = dict(metadata or {})
+            info.update(
+                _rs_path=path,
+                _rs_line=part.line_start,
+                _rs_start=part.start,
+                _rs_chunk=n,
+                _rs_count=len(parts),
+            )
+            rows.append(
+                (
+                    _key(prefix + str(n)),
+                    part.heading,
+                    part.content,
+                    "",
+                    *metadata_terms(info),
+                )
+            )
+        source = metadata_terms({"_rs_path": path})[0][0]
+        self._writer.replace_source(source, rows)
+        return len(rows)
+
+    def context(self, hit: Hit, *, before: int = 1, after: int = 1) -> list[str]:
+        """Fetch original chunks in order, including the complete matching chunk."""
+        if any(type(n) is not int or n < 0 for n in (before, after)):
+            raise ValueError("invalid context size")
+        n = hit.metadata.get("_rs_chunk")
+        count = hit.metadata.get("_rs_count")
+        if (
+            not isinstance(hit.id, str)
+            or not isinstance(n, int)
+            or not isinstance(count, int)
+            or not hit.path
+        ):
+            raise ValueError("expected a passage hit")
+        prefix = hit.id.rsplit(":", 1)[0]
+        return self._native.bodies(
+            [
+                _key(f"{prefix}:{i}")
+                for i in range(max(0, n - before), min(count, n + after + 1))
+            ]
+        )
 
     def upsert_many(
         self, documents: Iterable[Document], *, batch_size: int | None = 1000
@@ -296,16 +433,84 @@ class Index:
         limit: int = 20,
         *,
         offset: int = 0,
-        mode: SearchMode = "prefix",
+        mode: SearchMode | Literal["auto"] = "prefix",
         filters: Filters | None = None,
         fuzzy: bool = False,
+        max_chars: int | None = None,
+        diversify: bool = False,
+        recency: Recency | None = None,
+        importance: str | None = None,
+        candidates: int = 100,
     ) -> list[Hit]:
-        """Rank matching documents with HTML-escaped, highlighted snippets.
-
-        By default the final word is a prefix. Use all, any, natural or
-        phrase for submitted queries. Filters apply before pagination.
+        """Search passages or documents. max_chars limits total raw content.
+        Auto fills the requested window with progressively broader matches.
+        Optional ranking adjustments operate on a bounded candidate pool.
         """
-        return self._hits(self._query(query, mode, filters, fuzzy), limit, offset)
+        if max_chars is not None and (type(max_chars) is not int or max_chars < 0):
+            raise ValueError("max_chars must be nonnegative")
+        rerank = diversify or recency is not None or importance is not None
+        if not rerank and mode != "auto" and max_chars is None:
+            return self._hits(self._query(query, mode, filters, fuzzy), limit, offset)
+        if any(type(n) is not int or n < 0 for n in (limit, offset, candidates)):
+            raise ValueError("expected nonnegative limit, offset and candidates")
+        if not limit or max_chars == 0:
+            return []
+        size = max(limit + offset, candidates if rerank else 0)
+        if mode == "auto":
+            hits = []
+            seen = set()
+            stages: list[tuple[SearchMode, bool]] = [
+                ("phrase", False),
+                ("prefix", False),
+            ]
+            positive = [w for w in query.split() if not w.startswith("-")]
+            if fuzzy or any(len(w) >= 5 for w in positive):
+                stages.append(("prefix", True))
+            if len(self.analyzer.keywords(" ".join(positive), limit=2)) >= 2:
+                stages.append(("natural", False))
+            for stage, typos in stages:
+                # Segmentation can vary with surrounding Japanese text (青いそら).
+                # Preserve a verbatim passage even when only its n-gram matched.
+                literal = (
+                    stage == "prefix"
+                    and not typos
+                    and len(positive) == 1
+                    and len(positive[0]) >= 2
+                    and not positive[0].isascii()
+                )
+                batch = self._hits(
+                    self._query(query, stage, filters, typos),
+                    max(size, candidates) if literal or stage == "natural" else size,
+                    0,
+                )
+                if literal:
+                    needle = positive[0]
+                    batch.sort(
+                        key=lambda h: needle not in h.content and needle not in h.title
+                    )
+                for hit in batch:
+                    # A single generic word such as "settings" or "会議"
+                    # should not satisfy an otherwise unrelated question.
+                    if stage == "natural" and len({m.term for m in hit.matches}) < 2:
+                        continue
+                    if hit.id not in seen:
+                        hits.append(hit)
+                        seen.add(hit.id)
+                        if len(hits) == size:
+                            break
+                if len(hits) == size:
+                    break
+        else:
+            hits = self._hits(self._query(query, mode, filters, fuzzy), size, 0)
+        return select(
+            hits,
+            limit=limit,
+            offset=offset,
+            max_chars=max_chars,
+            diversify=diversify,
+            recency=recency,
+            importance=importance,
+        )
 
     def search_page(
         self,
@@ -360,11 +565,18 @@ class Index:
         limit: int = 20,
         *,
         offset: int = 0,
-        mode: SearchMode = "prefix",
+        mode: SearchMode | Literal["auto"] = "prefix",
         filters: Filters | None = None,
         fuzzy: bool = False,
     ) -> list[DocumentId]:
         """Return matching IDs without loading stored documents."""
+        if mode == "auto":
+            return [
+                hit.id
+                for hit in self.search(
+                    query, limit, offset=offset, mode=mode, filters=filters, fuzzy=fuzzy
+                )
+            ]
         request = self._query(query, mode, filters, fuzzy)
         return [_decode(key) for key in self._native.search_ids(request, limit, offset)]
 

@@ -598,7 +598,7 @@ wheels = [
 
 [[package]]
 name = "roughsearch"
-version = "0.2.0a3"
+version = "0.2.0a4"
 source = { editable = "." }
 default-groups = ["dev", "dictionary"]
 dependencies = [

@@ -437,6 +437,52 @@ impl Analyzer {
             }
             start += chunk.len();
         }
+        // Search aliases retain their source offsets. Keep the original word
+        // and phrase sequence intact for exact queries and public tokenization.
+        for word in words.iter() {
+            let value = &text[word.span.clone()];
+            if !value.is_ascii() || value.len() < 3 {
+                continue;
+            }
+            let mut emit = |a: usize, b: usize| {
+                if b - a >= 2 && b - a < value.len() {
+                    extra.push(Word {
+                        span: word.span.start + a..word.span.start + b,
+                        term: value[a..b].to_ascii_lowercase(),
+                        reading: None,
+                        kanji_surface: false,
+                    });
+                }
+            };
+            let bytes = value.as_bytes();
+            if value[..2].eq_ignore_ascii_case("0x") && bytes[2..].iter().all(u8::is_ascii_hexdigit)
+            {
+                emit(2, value.len());
+            }
+            let mut start = 0;
+            for path_part in value.split(['/', '\\']) {
+                if path_part.contains(['.', '_', '-']) {
+                    emit(start, start + path_part.len());
+                }
+                start += path_part.len() + 1;
+            }
+            start = 0;
+            for (i, c) in bytes.iter().enumerate() {
+                if !c.is_ascii_alphanumeric() {
+                    emit(start, i);
+                    start = i + 1;
+                } else if i > start
+                    && c.is_ascii_uppercase()
+                    && (bytes[i - 1].is_ascii_lowercase()
+                        || (bytes[i - 1].is_ascii_uppercase()
+                            && bytes.get(i + 1).is_some_and(u8::is_ascii_lowercase)))
+                {
+                    emit(start, i);
+                    start = i;
+                }
+            }
+            emit(start, value.len());
+        }
         words.extend(extra);
     }
 

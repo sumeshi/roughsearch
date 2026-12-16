@@ -118,6 +118,7 @@ type Hit = (
     String,
     Vec<String>,
     Vec<Reason>,
+    String,
 );
 type Filters = (Vec<String>, Vec<(String, String)>);
 
@@ -252,7 +253,7 @@ impl NativeIndex {
         highlights: &Highlights,
     ) -> PyResult<Hit> {
         let doc: TantivyDocument = searcher.doc(address).map_err(runtime_error)?;
-        let (title, _, tags) = self.fields.stored(&doc)?;
+        let (title, body, tags) = self.fields.stored(&doc)?;
         let mut snippet = None;
         let mut reasons = Vec::new();
         self.visit_matches(&doc, highlights, |name, text, matches, _| {
@@ -273,6 +274,7 @@ impl NativeIndex {
             snippet.unwrap_or_default(),
             metadata,
             reasons,
+            body.to_owned(),
         ))
     }
 
@@ -384,6 +386,35 @@ impl NativeIndex {
         cursor: Option<page::Cursor>,
     ) -> PyResult<page::Page> {
         py.detach(|| self.page(request, limit, &facets, group_by, cursor))
+    }
+
+    fn replace_source(&self, py: Python<'_>, source: &str, rows: Vec<Row>) -> PyResult<()> {
+        py.detach(|| {
+            self.write(|writer| {
+                writer.delete_term(Term::from_field_text(self.fields.metadata, source));
+                for row in rows {
+                    self.upsert(writer, row)?;
+                }
+                Ok(true)
+            })
+        })
+    }
+
+    fn bodies(&self, py: Python<'_>, ids: Vec<String>) -> PyResult<Vec<String>> {
+        py.detach(|| {
+            let searcher = self.reader.searcher();
+            ids.into_iter()
+                .map(|id| {
+                    let query = exact_filter(self.fields.id_term(&id)?);
+                    let matches = self.top_docs(&searcher, &*query, 1, 0)?;
+                    let Some((_, addr)) = matches.first() else {
+                        return Err(PyValueError::new_err("chunk no longer available"));
+                    };
+                    let doc: TantivyDocument = searcher.doc(*addr).map_err(runtime_error)?;
+                    Ok(self.fields.stored(&doc)?.1.to_owned())
+                })
+                .collect()
+        })
     }
 
     fn upsert_many(&self, py: Python<'_>, rows: Vec<Row>) -> PyResult<()> {

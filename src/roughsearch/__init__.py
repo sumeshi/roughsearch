@@ -23,6 +23,8 @@ from roughsearch.index import (
     SyncResult,
 )
 from roughsearch.matcher import Matcher, compile, highlight, match, rank, score
+from roughsearch.passages import Chunk, chunks
+from roughsearch.retrieval import Recency, fuse
 from roughsearch.search import search
 from roughsearch.text import (
     furigana,
@@ -63,6 +65,10 @@ def __getattr__(name: str):
 
 
 __all__ = [
+    "Chunk",
+    "chunks",
+    "Recency",
+    "fuse",
     "Analyzer",
     "Token",
     "analyze",

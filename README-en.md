@@ -29,12 +29,12 @@ You can offer completions as users type, show matching passages from articles, o
 
 ## Installation
 
-The examples use Python 3.11 or later and the Roughsearch development build (0.2.0a3).
+The examples use Python 3.11 or later and the Roughsearch development build (0.2.0a4).
 
 Sign in to GitHub and open a successful [development build](https://github.com/sumeshi/roughsearch/actions/workflows/publish-binary-pypi.yaml?query=branch%3Adevelop). Under **Artifacts**, download the `packages-*` archive for your operating system. Extract it and run this command in the extracted folder.
 
 ```sh
-python -m pip install --find-links=. --only-binary=roughsearch "roughsearch[core]==0.2.0a3"
+python -m pip install --find-links=. --only-binary=roughsearch "roughsearch[core]==0.2.0a4"
 ```
 
 The `[core]` extra installs the standard Japanese dictionary. Choose `[small]` to save space or `[full]` for broader coverage of names and places.
