@@ -5,7 +5,6 @@ from .metadata import EncodedFilters
 class NativeAnalyzer:
     def __init__(
         self,
-        resources: str,
         dictionary: str,
         format: str,
         entries: list[tuple[str, str, str]],
@@ -17,10 +16,10 @@ class NativeAnalyzer:
     def render(self, text: str, mode: str, roman: bool) -> str: ...
     def keywords(self, text: str, limit: int) -> list[str]: ...
 
-Cursor = tuple[int, float, int, int]
-Row = tuple[str, str, str, str, list[str], list[str]]
-Reason = tuple[str, str, str, str, int, int, float]
-NativeHit = tuple[str, float, str, str, str, list[str], list[Reason], str]
+type Cursor = tuple[int, float, int, int]
+type Row = tuple[str, str, str, str, list[str], list[str]]
+type Reason = tuple[str, str, str, str, int, int, float]
+type NativeHit = tuple[str, float, str, str, str, list[str], list[Reason], str]
 
 class NativeExtractor:
     def __init__(

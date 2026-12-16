@@ -12,7 +12,7 @@ async function load(runtime, packed) {
   }
   const dictionary = Dictionary.start();
   const total = runtime.dictionary.reduce((sum, block) => sum + block.size, 0);
-  const cacheName = "roughsearch-core-20260116";
+  const cacheName = "roughsearch-core-20261015";
   const cache = !packed && self.caches ? await caches.open(cacheName).catch(() => null) : null;
   try {
     let received = 0;

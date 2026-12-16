@@ -21,11 +21,11 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.13"
-      - uses: astral-sh/setup-uv@v6
+          python-version: "3.15"
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Verify all passages against Aozora Bunko before packaging
         run: uv run --locked --no-dev python demo/aozora.py --verify-demo --check-search
       - name: Install Wasm tools
@@ -43,12 +43,12 @@ jobs:
         run: npx --yes wrangler@4.173.1 deploy --dry-run
         env:
           WRANGLER_SEND_METRICS: "false"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: roughsearch-offline
           path: dist/roughsearch-playground.html
           if-no-files-found: error
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: roughsearch-website
           path: dist/playground/

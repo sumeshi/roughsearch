@@ -227,19 +227,13 @@ impl Analyzer {
     #[new]
     fn new(
         py: Python<'_>,
-        resources: PathBuf,
         dictionary: PathBuf,
         format: String,
         entries: Vec<Entry>,
         compiled: Option<PathBuf>,
     ) -> PyResult<Self> {
         py.detach(move || {
-            let mut config = Config::new(
-                Some(resources.join("sudachi.json")),
-                Some(resources),
-                Some(dictionary),
-            )
-            .map_err(runtime_error)?;
+            let mut config = Config::new(None, None, Some(dictionary)).map_err(runtime_error)?;
             if let Some(file) = compiled {
                 config.user_dicts.push(file);
             }

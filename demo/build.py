@@ -43,10 +43,12 @@ def prepare_sudachi() -> Path:
     )
     if stamp.exists() and stamp.read_text() == revision:
         return vendor
+    # Revisions can move modules between foo.rs and foo/mod.rs.
+    if vendor.exists():
+        shutil.rmtree(vendor)
     shutil.copytree(
         source,
         vendor,
-        dirs_exist_ok=True,
         ignore=shutil.ignore_patterns(".git", "target", "*.py", "__pycache__"),
     )
     subprocess.run(
@@ -62,8 +64,8 @@ def dictionary_files() -> list[dict]:
     # Each block is a separate gzip member and can be cached independently.
     # A .bin suffix keeps static hosts from applying Content-Encoding: gzip.
     version = metadata.version("sudachidict-core")
-    if version != "20260116":
-        raise RuntimeError("Use the locked SudachiDict Core 20260116 for this build.")
+    if version != "20261015":
+        raise RuntimeError("Use the locked SudachiDict Core 20261015 for this build.")
     entries = []
     digest = hashlib.sha256()
     with (resources.files("sudachidict_core") / "resources/system.dic").open(
@@ -185,14 +187,16 @@ def write_licenses() -> None:
         (ROOT / "LICENSE").read_text(),
         "小説の抜粋（青空文庫）",
         "日本で著作権の保護期間が満了した作品から各 10 か所を抜粋し、ルビ、注記と行頭の字下げを除きました。",
-        "書誌情報は青空文庫の作家別作品一覧と各作品ファイルから抜粋・整形しました。\n"
-        "https://www.aozora.gr.jp/guide/kijyunn.html\n"
-        "CC BY 4.0 https://creativecommons.org/licenses/by/4.0/",
+        (
+            "書誌情報は青空文庫の作家別作品一覧と各作品ファイルから抜粋・整形しました。\n"
+            "https://www.aozora.gr.jp/guide/kijyunn.html\n"
+            "CC BY 4.0 https://creativecommons.org/licenses/by/4.0/"
+        ),
         *(
             "\n".join([f"{book['author']}『{title}』", book["url"], *book["credits"]])
             for title, book in BOOKS.items()
         ),
-        "Sudachi.rs 0.6.11 and SudachiDict Core 20260116, Works Applications Co., Ltd.",
+        "Sudachi.rs 0.7.0 and SudachiDict Core 20261015, Works Applications Co., Ltd.",
         "The browser build uses only bundled plugins and enables 32-bit hashing.",
         "https://github.com/WorksApplications/sudachi.rs",
         "https://github.com/WorksApplications/SudachiDict",

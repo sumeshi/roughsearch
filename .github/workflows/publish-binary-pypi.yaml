@@ -23,11 +23,11 @@ jobs:
           - os: macos-latest
             target: universal2-apple-darwin
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
-      - uses: astral-sh/setup-uv@v6
+          python-version: "3.14"
+      - uses: astral-sh/setup-uv@v10.4.2
       - uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
@@ -36,7 +36,7 @@ jobs:
       - name: Install the wheel in a clean environment
         shell: bash
         run: |
-          uv sync --locked --python 3.11 --no-dev --group test --no-install-project
+          uv sync --locked --python 3.14 --no-dev --group test --no-install-project
           uv pip install --no-deps dist/*.whl
           uv pip check
           uv run --no-sync python -m pytest -q
@@ -44,7 +44,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
-          uv sync --locked --python 3.11 --no-default-groups --extra small --no-install-project
+          uv sync --locked --python 3.14 --no-default-groups --extra small --no-install-project
           uv pip install --no-deps dist/*.whl
           uv pip check
           uv run --no-sync python - <<'PYTHON'
@@ -62,7 +62,7 @@ jobs:
       - name: Build source distribution
         if: runner.os == 'Linux'
         run: uv build --sdist --out-dir dist
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: packages-${{ matrix.os }}
           path: dist/
@@ -73,12 +73,12 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: packages-*
           merge-multiple: true
           path: dist/
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Publish verified distributions
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.PYPI_TOKEN }}

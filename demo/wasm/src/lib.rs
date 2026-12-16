@@ -27,9 +27,9 @@ fn runtime_error(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-// SudachiDict Core 20260116. Check the complete file before passing bytes
+// SudachiDict Core 20261015. Check the complete file before passing bytes
 // to Sudachi's memory-backed dictionary reader.
-const SIZE: usize = 217_203_456;
+const SIZE: usize = 202_236_003;
 const SHA256: &str = include_str!("../dictionary.sha256");
 
 #[wasm_bindgen]
@@ -48,7 +48,7 @@ impl Dictionary {
     }
 
     // Stream chunks straight into the final allocation, avoiding a second
-    // 207 MiB copy in JavaScript or in the Wasm heap.
+    // 193 MiB copy in JavaScript or in the Wasm heap.
     pub fn append(&mut self, part: &[u8]) -> Result<(), String> {
         if part.len() > SIZE - self.bytes.len() {
             return Err("Invalid dictionary length".into());
@@ -59,13 +59,20 @@ impl Dictionary {
     }
 
     pub fn finish(self) -> Result<Engine, String> {
-        if self.bytes.len() != SIZE || format!("{:x}", self.hash.finalize()) != SHA256.trim() {
+        if self.bytes.len() != SIZE
+            || self
+                .hash
+                .finalize()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+                != SHA256.trim()
+        {
             return Err("Incomplete or incorrect SudachiDict Core".into());
         }
         let cfg = Config::new_embedded().map_err(runtime_error)?;
         let data = SudachiDicData::new(Storage::Owned(self.bytes));
-        let dictionary = JapaneseDictionary::from_cfg_storage_with_embedded_chardef(&cfg, data)
-            .map_err(runtime_error)?;
+        let dictionary = JapaneseDictionary::from_cfg_storage(&cfg, data).map_err(runtime_error)?;
         Ok(Engine(Analyzer::embedded(dictionary)))
     }
 }

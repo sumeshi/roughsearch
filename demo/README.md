@@ -76,10 +76,10 @@ uv run --locked --no-dev python demo/aozora.py --book 檸檬 --query れもん
 
 [Browser playground](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml?query=branch%3Adevelop) のビルドが成功すると、GitHub Actions の実行画面から次の成果物を取得できます。ダウンロードには GitHub へのログインが必要です。
 
-- **roughsearch-offline** を展開して `roughsearch-playground.html` を開くと、Wasm と辞書を含む単一ファイルで試せます。約 95 MiB です。
+- **roughsearch-offline** を展開して `roughsearch-playground.html` を開くと、Wasm と辞書を含む単一ファイルで試せます。約 101 MiB です。
 - **roughsearch-website** は静的サイト用です。展開したディレクトリをそのまま HTTP 配信できます。`.wasm` は `application/wasm`、`.bin` は `application/octet-stream` で配信します。サブディレクトリでも動きます。
 
-静的サイトでは、例文 5 件と小説の抜粋 100 件を事前に分割し、10 個の検索例とその途中までの文字列、`neko`、`remon`、`sora`、`mori` の各接頭辞も事前に計算しています。本文と検索欄では IME 変換を確定してから解析を始めます。前方一致であいまい検索がオフなら、文書の一覧や検索例をすぐに試せます。自由入力や別の検索条件を使ったとき、または「Wasm を起動」を押したときに、Wasm 本体と圧縮した SudachiDict Core（初回約 69 MiB）を読み込みます。辞書は利用可能ならブラウザの Cache Storage に保存します。展開後の辞書は約 207 MiB です。メモリの少ない端末では起動できない場合があります。
+静的サイトでは、例文 5 件と小説の抜粋 100 件を事前に分割し、10 個の検索例とその途中までの文字列、`neko`、`remon`、`sora`、`mori` の各接頭辞も事前に計算しています。本文と検索欄では IME 変換を確定してから解析を始めます。前方一致であいまい検索がオフなら、文書の一覧や検索例をすぐに試せます。自由入力や別の検索条件を使ったとき、または「Wasm を起動」を押したときに、Wasm 本体と圧縮した SudachiDict Core（初回約 73 MiB）を読み込みます。辞書は利用可能ならブラウザの Cache Storage に保存します。展開後の辞書は約 193 MiB です。メモリの少ない端末では起動できない場合があります。
 
 ブラウザ版は Web Worker で Rust を実行します。入力した文章・検索語をサーバーに送信しません。WebAssembly、モジュール形式の Worker、`DecompressionStream("gzip")` を使えるブラウザが必要です。ブラウザがローカルファイルを制限している場合は HTTP 配信を使ってください。
 
@@ -111,7 +111,7 @@ python -m http.server 8765 --bind 127.0.0.1 --directory dist/playground
 
 出力は `dist/playground/` と `dist/roughsearch-playground.html` です。静的サイトだけを作る場合は `--standalone` を省略できます。生成物は Git の管理外です。
 
-`demo/build.py` はルートの Cargo.lock に記録された Sudachi.rs を `target/web/` へコピーし、外部プラグインの読み込みを無効化して 32 ビット用のハッシュ定数を補います。Python 版の依存元と Cargo のキャッシュは変更しません。辞書は SudachiDict Core 20260116 に固定し、ビルド時とブラウザで展開した後に SHA-256 を検証します。ライセンス情報は成果物に同梱します。
+`demo/build.py` はルートの Cargo.lock に記録された Sudachi.rs を `target/web/` へコピーし、外部プラグインの読み込みを無効化して 32 ビット用のハッシュ定数を補います。Python 版の依存元と Cargo のキャッシュは変更しません。辞書は SudachiDict Core 20261015 に固定し、ビルド時とブラウザで展開した後に SHA-256 を検証します。ライセンス情報は成果物に同梱します。
 
 ## Cloudflare で公開する
 

@@ -3,12 +3,13 @@ from __future__ import annotations
 import re
 import threading
 import unicodedata
+from collections.abc import Iterable
 
 from roughsearch.analyzers.base import Analyzer
 
 try:
-    from sudachipy import Dictionary, SplitMode
-except Exception:  # pragma: no cover - optional dependency fallback
+    from sudachipy import Dictionary, Morpheme, SplitMode, Tokenizer  # type: ignore[import-untyped]
+except ImportError:  # pragma: no cover - optional dependency fallback
     Dictionary = None
     SplitMode = None
 
@@ -19,7 +20,7 @@ _SUDACHI_MAX_BYTES = 48_000
 _INDEX_POS = {"名詞", "動詞", "形容詞"}
 _EXCLUDED_NOUN_SUBPOS = {"代名詞", "非自立可能", "助動詞語幹"}
 _MIN_TOKEN_LEN = 2
-_DICTIONARY_CACHE: object | None = None
+_DICTIONARY_CACHE: Dictionary | None = None
 _TOKENIZER_LOCAL = threading.local()
 _KA2RO: dict[str, str] = {
     "ア": "a", "イ": "i", "ウ": "u", "エ": "e", "オ": "o",
@@ -130,14 +131,13 @@ def _compute_romaji(norm: str, surface: str, reading_form: str) -> str:
     return ""
 
 
-def _normalized_kana_query_token(tokenizer: object | None, mode: object, query: str) -> str | None:
+def _normalized_kana_query_token(tokenizer: Tokenizer | None, mode: SplitMode | None, query: str) -> str | None:
     if tokenizer is None:
         return None
     normalized = unicodedata.normalize("NFKC", query).lower()
-    all_morphemes: list[object] = []
+    all_morphemes: list[Morpheme] = []
     for chunk in _split_for_sudachi(normalized):
-        for morpheme in tokenizer.tokenize(chunk, mode):
-            all_morphemes.append(morpheme)
+        all_morphemes.extend(tokenizer.tokenize(chunk, mode))
     if len(all_morphemes) != 1:
         return None
     morpheme = all_morphemes[0]
@@ -151,21 +151,21 @@ def _normalized_kana_query_token(tokenizer: object | None, mode: object, query: 
     return token
 
 
-def _get_dictionary() -> object | None:
+def _get_dictionary() -> Dictionary | None:
     global _DICTIONARY_CACHE
     if _DICTIONARY_CACHE is None and Dictionary is not None:
         _DICTIONARY_CACHE = Dictionary(dict="full")
     return _DICTIONARY_CACHE
 
 
-def _get_tokenizer() -> object | None:
+def _get_tokenizer() -> Tokenizer | None:
     tokenizer = getattr(_TOKENIZER_LOCAL, "tokenizer", None)
     if tokenizer is not None:
         return tokenizer
     dictionary = _get_dictionary()
     if dictionary is None:
         return None
-    tokenizer = dictionary.create()
+    tokenizer = dictionary.tokenizer()
     _TOKENIZER_LOCAL.tokenizer = tokenizer
     return tokenizer
 
@@ -198,9 +198,7 @@ def _should_index_morpheme(morpheme: object) -> bool:
     subpos = part_of_speech[1] if len(part_of_speech) > 1 else ""
     if major not in _INDEX_POS:
         return False
-    if major == "名詞" and subpos in _EXCLUDED_NOUN_SUBPOS:
-        return False
-    return True
+    return not (major == "名詞" and subpos in _EXCLUDED_NOUN_SUBPOS)
 
 
 class JapaneseSudachiAnalyzer(Analyzer):
@@ -214,7 +212,7 @@ class JapaneseSudachiAnalyzer(Analyzer):
         return _get_dictionary() is not None
 
     @property
-    def _tokenizer(self) -> object | None:
+    def _tokenizer(self) -> Tokenizer | None:
         return _get_tokenizer()
 
     def tokenize(self, text: str) -> list[str]:
@@ -259,7 +257,7 @@ class JapaneseSudachiAnalyzer(Analyzer):
             return tokens
         return self.tokenize(query)
 
-    def find_term_spans(self, text: str, terms: list[str] | tuple[str, ...] | set[str]) -> list[tuple[int, int]]:
+    def find_term_spans(self, text: str, terms: Iterable[str]) -> list[tuple[int, int]]:
         normalized_terms = {term.lower() for term in terms if term}
         if not normalized_terms:
             return []

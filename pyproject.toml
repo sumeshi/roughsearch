@@ -3,19 +3,19 @@ name = "roughsearch"
 version = "0.2.0a4"
 description = "Embedded Japanese and English search for Python"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 license = { text = "MIT" }
 authors = [{ name = "sumeshi", email = "sum3sh1@protonmail.com" }]
 dependencies = [
-    "sudachipy>=0.6.11,<0.7",
+    "sudachipy==0.7.0",
 ]
 
 [project.optional-dependencies]
-core = ["sudachidict-core>=20260116,<20261001"]
-small = ["sudachidict-small>=20260116,<20261001"]
-full = ["sudachidict-full>=20260116,<20261001"]
+core = ["sudachidict-core==20261015"]
+small = ["sudachidict-small==20261015"]
+full = ["sudachidict-full==20261015"]
 duckdb = [
-    "sudachidict-full>=20260116,<20261001",
+    "sudachidict-full==20261015",
     "anyio>=4.0",
     "duckdb>=1.0",
     "fastapi>=0.110",
@@ -60,9 +60,10 @@ cache-keys = [
 
 [tool.uv.sources]
 # The PyPI sdist downloads the dictionary separately during its build.
-sudachidict-small = { url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20260116/sudachidict_small-20260116-py3-none-any.whl" }
-sudachidict-core = { url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20260116/sudachidict_core-20260116-py3-none-any.whl" }
-sudachidict-full = { url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20260116/sudachidict_full-20260116-py3-none-any.whl" }
+sudachidict-small = { url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20261015/sudachidict_small-20261015-py3-none-any.whl" }
+sudachidict-core = { url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20261015/sudachidict_core-20261015-py3-none-any.whl" }
+sudachidict-full = { url = "https://github.com/WorksApplications/SudachiDict/releases/download/v20261015/sudachidict_full-20261015-py3-none-any.whl" }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

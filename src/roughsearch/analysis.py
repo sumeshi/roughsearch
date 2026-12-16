@@ -113,9 +113,7 @@ def _load(dictionary: Dictionary, user_dict: PathArg | None) -> NativeAnalyzer:
         else:
             raise ValueError("user_dict must be a .csv or .dic file")
         tag += f":{suffix}:{digest.hexdigest()}"
-    return NativeAnalyzer(
-        str(files("sudachipy") / "resources"), str(system), tag, entries, compiled
-    )
+    return NativeAnalyzer(str(system), tag, entries, compiled)
 
 
 @lru_cache(maxsize=2)

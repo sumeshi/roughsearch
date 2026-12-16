@@ -31,7 +31,7 @@ print(rs.rank("森", phrases))
 
 ## インストール
 
-開発版（0.2.0a4）を使うには、Python 3.11 以上、Rust 1.91 以上、Git が必要です。
+開発版（0.2.0a4）を使うには、Python 3.14 以上、Rust 1.91 以上、Git が必要です。
 
 ```sh
 python -m pip install "roughsearch[core] @ git+https://github.com/sumeshi/roughsearch.git@develop"
@@ -39,7 +39,7 @@ python -m pip install "roughsearch[core] @ git+https://github.com/sumeshi/roughs
 
 `[core]` で日本語辞書も一緒にインストールされます。容量を抑えたい場合は `[small]`、人名や地名などの固有名詞を多く扱う場合は `[full]` を選べます。
 
-0.2.0a3 以前のインデックスは、元の文書から新しいディレクトリに作り直してください。
+旧辞書で作ったインデックスは、元の文書から新しいディレクトリに作り直してください。ユーザー辞書（`.dic`）も Sudachi 0.7.0 で、検索時と同じシステム辞書を使って再ビルドしてください。
 
 ## 使い方
 
@@ -210,10 +210,10 @@ GitHub にログインし、[ブラウザ版のビルド一覧](https://github.c
 
 | 文書数 | 登録時間 | 検索時間 | 最大メモリ使用量 |
 | ---: | ---: | ---: | ---: |
-| 10,000 | 0.89 s | 0.37 ms | 143 MiB |
-| 100,000 | 10.44 s | 1.19 ms | 151 MiB |
+| 10,000 | 1.05 s | 0.38 ms | 172 MiB |
+| 100,000 | 11.24 s | 1.23 ms | 178 MiB |
 
-Linux（4 vCPU）、Python 3.13、Core 辞書で[計測](benchmarks/measure.py)しました。メモリ使用量は計測中に観測したプロセス全体の最大値です。文書の長さや検索語によって結果は変わります。
+Linux（4 vCPU）、Python 3.15.2、Core 辞書で[計測](benchmarks/measure.py)しました。メモリ使用量は計測中に観測したプロセス全体の最大値です。文書の長さや検索語によって結果は変わります。
 
 ## ライセンス
 

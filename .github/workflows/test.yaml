@@ -12,13 +12,13 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: [3.13]
+        python-version: ["3.14", "3.15"]
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -42,6 +42,7 @@ jobs:
         run: uv run --locked pytest
 
       - name: Check Rust
+        if: matrix.python-version == '3.15'
         run: |
           cargo fmt --check
           cargo clippy --release --locked -- -D warnings

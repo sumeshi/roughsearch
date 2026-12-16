@@ -31,7 +31,7 @@ print(rs.rank("森", phrases))
 
 ## Installation
 
-The development version (0.2.0a4) requires Python 3.11 or later, Rust 1.91 or later, and Git.
+The development version (0.2.0a4) requires Python 3.14 or later, Rust 1.91 or later, and Git.
 
 ```sh
 python -m pip install "roughsearch[core] @ git+https://github.com/sumeshi/roughsearch.git@develop"
@@ -39,7 +39,7 @@ python -m pip install "roughsearch[core] @ git+https://github.com/sumeshi/roughs
 
 The `[core]` extra installs the standard Japanese dictionary. Choose `[small]` to save space or `[full]` for broader coverage of names and places.
 
-Rebuild indexes created with 0.2.0a3 or earlier from the original documents in a new directory.
+Rebuild indexes created with older dictionaries from the original documents in a new directory. Recompile any user dictionaries (`.dic`) with Sudachi 0.7.0 and the same system dictionary you use for search.
 
 ## Usage
 
@@ -210,10 +210,10 @@ We indexed short synthetic documents and searched for 認証, retrieving the top
 
 | Documents | Indexing time | Search time | Peak memory |
 | ---: | ---: | ---: | ---: |
-| 10,000 | 0.89 s | 0.37 ms | 143 MiB |
-| 100,000 | 10.44 s | 1.19 ms | 151 MiB |
+| 10,000 | 1.05 s | 0.38 ms | 172 MiB |
+| 100,000 | 11.24 s | 1.23 ms | 178 MiB |
 
-[Measured](benchmarks/measure.py) on Linux with 4 vCPUs, Python 3.13 and the Core dictionary. Peak memory is the sampled RSS of the entire process. Results vary with document length and query.
+[Measured](benchmarks/measure.py) on Linux with 4 vCPUs, Python 3.15.2 and the Core dictionary. Peak memory is the sampled RSS of the entire process. Results vary with document length and query.
 
 ## License
 

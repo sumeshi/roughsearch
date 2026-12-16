@@ -65,3 +65,21 @@
  const SEED: usize = SEED64 as usize;
 +#[cfg(target_pointer_width = "32")]
 +const SEED: usize = SEED32 as usize;
+--- a/sudachi/src/dic/build/util.rs
++++ b/sudachi/src/dic/build/util.rs
+@@ -17 +17,3 @@
+-use std::time::{SystemTime, UNIX_EPOCH};
++use std::time::SystemTime;
++#[cfg(not(target_arch = "wasm32"))]
++use std::time::UNIX_EPOCH;
+@@ -18,0 +21,6 @@
++#[cfg(target_arch = "wasm32")]
++pub fn default_signature(_: SystemTime, _: &str) -> String {
++    unreachable!("The browser only reads prebuilt dictionaries")
++}
++
++#[cfg(not(target_arch = "wasm32"))]
+@@ -37,0 +46 @@
++#[cfg(not(target_arch = "wasm32"))]
+@@ -90,0 +100 @@
++#[cfg(not(target_arch = "wasm32"))]
