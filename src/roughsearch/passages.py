@@ -14,7 +14,27 @@ _BOUNDARIES = {
     "sentence": re.compile(r"""[。！？!?]+[」』”"]*|[.]+(?=\s|$)|\n+"""),
     "line": re.compile(r"\n"),
 }
-_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+)$", re.M)
+_HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.+)$")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+
+
+def _sections(text: str) -> list[tuple[int, str]]:
+    """Ignore ATX-like lines inside fenced code blocks."""
+    headings = [(0, "")]
+    fence = ""
+    pos = 0
+    for line in text.splitlines(keepends=True):
+        marker = _FENCE.match(line)
+        if marker:
+            run = marker[1]
+            if not fence:
+                fence = run
+            elif run.startswith(fence) and not marker[2].strip():
+                fence = ""
+        elif not fence and (heading := _HEADING.match(line)):
+            headings.append((pos, heading[1].strip()))
+        pos += len(line)
+    return headings
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,9 +60,7 @@ def chunks(
     ):
         raise ValueError("expected 0 <= overlap < max_chars")
     newlines = [i for i, c in enumerate(text) if c == "\n"]
-    headings = [(0, "")]
-    if split == "markdown":
-        headings.extend((m.start(), m[1].strip()) for m in _HEADING.finditer(text))
+    headings = _sections(text) if split == "markdown" else [(0, "")]
     bounds = [m.end() for m in _BOUNDARIES[split].finditer(text)]
     out = []
     for i, (start, heading) in enumerate(headings):

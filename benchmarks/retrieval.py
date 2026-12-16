@@ -129,11 +129,167 @@ def evaluate(search, queries, repeat):
     )
 
 
+def compare_meili(binary, rows, queries, repeat):
+    """Only start an isolated temporary server on loopback."""
+    import socket
+    from urllib.request import Request, urlopen
+    from urllib.error import URLError
+
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        host = "127.0.0.1:" + str(sock.getsockname()[1])
+
+    def api(path, payload=None):
+        data = None if payload is None else json.dumps(payload).encode()
+        req = Request(
+            "http://" + host + path, data, headers={"Content-Type": "application/json"}
+        )
+        with urlopen(req, timeout=5) as response:
+            return json.load(response)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        with subprocess.Popen(
+            [
+                str(binary.resolve()),
+                "--http-addr",
+                host,
+                "--no-analytics",
+                "--log-level",
+                "ERROR",
+            ],
+            cwd=tmp,
+            stdout=subprocess.DEVNULL,
+        ) as proc:
+            try:
+                deadline = time.monotonic() + 45
+                while proc.poll() is None:
+                    try:
+                        version = api("/version")
+                        break
+                    except URLError:
+                        if time.monotonic() > deadline:
+                            raise
+                        time.sleep(0.1)
+                else:
+                    raise RuntimeError("Meilisearch stopped during startup")
+                print(
+                    "Meilisearch",
+                    version["pkgVersion"],
+                    "default settings, localhost HTTP",
+                )
+
+                def wait(task):
+                    while time.monotonic() < deadline:
+                        status = api("/tasks/" + str(task["taskUid"]))
+                        if status["status"] == "succeeded":
+                            return
+                        if status["status"] in ("failed", "canceled"):
+                            raise RuntimeError(status)
+                        time.sleep(0.05)
+                    raise TimeoutError("Meilisearch indexing timed out")
+
+                wait(
+                    api(
+                        "/indexes/roughsearch/documents?primaryKey=id",
+                        [
+                            dict(id=id, title=title, body=body)
+                            for id, title, body in rows
+                        ],
+                    )
+                )
+
+                def search(q):
+                    result = api(
+                        "/indexes/roughsearch/search",
+                        {
+                            "q": q,
+                            "limit": 10,
+                            "attributesToSearchOn": ["title", "body"],
+                            "attributesToRetrieve": ["id"],
+                        },
+                    )
+                    return [h["id"] for h in result["hits"]]
+
+                evaluate(search, queries, repeat)
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
+
+def check_sources():
+    """Require a hit to contain the actual definition, not just the right file."""
+    root = Path(__file__).resolve().parents[1]
+    targets = [
+        ("def add_file", "src/roughsearch/index.py"),
+        ("def search_page", "src/roughsearch/index.py"),
+        ("def chunks", "src/roughsearch/passages.py"),
+        ("def filter_terms", "src/roughsearch/metadata.py"),
+        ("def metadata_terms", "src/roughsearch/metadata.py"),
+        ("def fuse", "src/roughsearch/retrieval.py"),
+        ("fn document_id", "rust/lib.rs"),
+        ("fn add_literals", "rust/analyzer.rs"),
+        ("fn part_query", "rust/ranking.rs"),
+        ("fn query", "rust/analyzer.rs"),
+    ]
+    sources = {}
+    ranks = []
+    with rs.Index() as index:
+        for folder, pattern in [("src/roughsearch", "*.py"), ("rust", "*.rs")]:
+            for file in sorted((root / folder).rglob(pattern)):
+                name = file.relative_to(root).as_posix()
+                sources[name] = file.read_text(encoding="utf-8")
+                index.add_file(file, max_chars=1000, overlap=100)
+        for query, name in targets:
+            source = sources[name]
+            pos = source.index(query + "(")
+            line = source.count("\n", 0, pos) + 1
+            hits = index.search(
+                query, mode="auto", limit=5, max_chars=4000, diversify=True
+            )
+            rank = 0
+            for i, hit in enumerate(hits, 1):
+                path = Path(hit.path).relative_to(root).as_posix()
+                if hit.content != sources[path][hit.start : hit.end]:
+                    raise ValueError(f"invalid citation for {query}")
+                if (
+                    path == name
+                    and hit.line_start <= line <= hit.line_end
+                    and query + "(" in hit.content
+                ):
+                    rank = i
+                    break
+            ranks.append(rank)
+            print(query, name, line, "rank", rank or "miss")
+        print(
+            "source passages",
+            index.stats().documents,
+            "top 1",
+            ranks.count(1),
+            "top 5",
+            sum(bool(r) for r in ranks),
+            "of",
+            len(ranks),
+        )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", default="prefix")
     parser.add_argument("--repeat", type=int, default=5)
+    parser.add_argument(
+        "--meilisearch", type=Path, help="Path to a local Meilisearch executable"
+    )
+    parser.add_argument(
+        "--sources",
+        action="store_true",
+        help="Also evaluate source citations on this checkout",
+    )
     args = parser.parse_args()
+    if args.sources:
+        check_sources()
     if args.repeat < 1:
         parser.error("repeat must be positive")
     rows, queries = corpus()
@@ -143,6 +299,8 @@ def main():
         evaluate(
             lambda q: index.search_ids(q, 10, mode=args.mode), queries, args.repeat
         )
+    if args.meilisearch:
+        compare_meili(args.meilisearch, rows, queries, args.repeat)
     with sqlite3.connect(":memory:") as db:
         db.execute("CREATE VIRTUAL TABLE docs USING fts5(id UNINDEXED,title,body)")
         db.executemany("INSERT INTO docs VALUES (?,?,?)", rows)

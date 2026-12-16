@@ -6,26 +6,28 @@
 
 Roughsearch is a Python library for searching text in Japanese or English. You can search lists and documents without running a search server.
 
-Pass a query and a list to `rank()` to get the matching items in order of relevance.
+Here are three phrases from Kenji Miyazawa’s [ポラーノの広場](https://www.aozora.gr.jp/cards/000081/card1935.html), split at the commas.
 
 ```python
 import roughsearch as rs
 
-titles = ["申請の承認", "二段階認証の設定", "パスワードの変更"]
+phrases = [
+    "あのイーハトーヴォのすきとおった風",
+    "夏でも底に冷たさをもつ青いそら",
+    "うつくしい森で飾られたモリーオ市",
+]
 
-print(rs.rank("認", titles))
-# ['二段階認証の設定', '申請の承認']
+print(rs.rank("いーは", phrases))
+# ['あのイーハトーヴォのすきとおった風']
 
-print(rs.rank("にんしょ", titles))
-# ['二段階認証の設定']
+print(rs.rank("iihato", phrases))
+# ['あのイーハトーヴォのすきとおった風']
 
-print(rs.rank("ninshou", titles))
-# ['二段階認証の設定']
+print(rs.rank("森", phrases))
+# ['うつくしい森で飾られたモリーオ市']
 ```
 
-The query 認 ranks 認証 above 承認 because the character occurs at the start of the word. You can also type the beginning of a Japanese reading in kana or romaji.
-
-You can offer completions as users type, show matching passages from articles, or extract nouns from Japanese text.
+`rank()` returns matching items in order of relevance. If you are unsure how to spell イーハトーヴォ, type the beginning of its reading in hiragana or romaji.
 
 ## Installation
 
@@ -39,13 +41,15 @@ python -m pip install --find-links=. --only-binary=roughsearch "roughsearch[core
 
 The `[core]` extra installs the standard Japanese dictionary. Choose `[small]` to save space or `[full]` for broader coverage of names and places.
 
+Rebuild indexes created with 0.2.0a3 or earlier from the original documents in a new directory.
+
 ## Usage
 
 | Task | Call | Result |
 | --- | --- | --- |
 | Check a string | `rs.match(query, text)` | `True` / `False` |
 | Rank items in a list | `rs.rank(query, items)` | Original matching items in relevance order |
-| Search titles and bodies together | `rs.search(query, articles)` | Matching articles |
+| Search titles and bodies together | `rs.search(query, books)` | Matching articles |
 | Search an existing collection | `index.search(query)` | Hits with IDs, scores and snippets |
 
 ### Match and highlight text
@@ -55,36 +59,33 @@ A match on a reading highlights the corresponding characters in the original tex
 ```python
 import roughsearch as rs
 
-text = "二段階認証の設定"
-print(rs.match("にんしょ", text))      # True
-print(rs.highlight("にんしょ", text))  # 二段階<mark>認証</mark>の設定
+text = "あのイーハトーヴォのすきとおった風"
+print(rs.match("いーは", text))      # True
+print(rs.highlight("いーは", text))  # あの<mark>イーハトーヴォ</mark>のすきとおった風
 ```
 
-### Find articles in a list
+### Search by title or text
 
-Pass a function to `rank()` as `key` to select the text to search. The results retain the original article IDs and bodies.
+Use `key` with `rank()` to search only the title. By default `search()` searches both `title` and `body`. Both functions return the original dictionaries, including the IDs.
 
 ```python
 import roughsearch as rs
 
-articles = [
-    {"id": 1, "title": "二段階認証の設定", "body": "アプリで認証を有効にします。"},
-    {"id": 2, "title": "認証コードが届かない", "body": "認証コードを再送してください。"},
+books = [
+    {"id": 1, "title": "ポラーノの広場", "body": "あのイーハトーヴォのすきとおった風"},
+    {"id": 2, "title": "吾輩は猫である", "body": "吾輩は猫である。名前はまだ無い。"},
 ]
 
-for article in rs.rank("にんしょ", articles, key=lambda a: a["title"]):
-    print(article["id"], article["title"])
-# 1 二段階認証の設定
-# 2 認証コードが届かない
+for book in rs.rank("ポラーノ", books, key=lambda b: b["title"]):
+    print(book["id"], book["title"])
+# 1 ポラーノの広場
 
-for article in rs.search("再送", articles):
-    print(article["id"], article["title"])
-# 2 認証コードが届かない
+for book in rs.search("名前", books):
+    print(book["id"], book["title"])
+# 2 吾輩は猫である
 ```
 
-再送 appears only in the body of the second article. By default, `rs.search()` checks both `title` and `body`. If your records use other keys, pass `fields=["name", "description"]`.
-
-For the top five matches, use `rs.search("認証", articles, limit=5)`. You can also pass `limit` to `rank()`.
+Pass `fields=["name", "description"]` if your keys differ. Use `limit=5` to get only the top five matches.
 
 ### Refine a search
 
@@ -92,12 +93,12 @@ By default, a space separates required terms. The last term can be incomplete. P
 
 | Query | Option | Matching titles in the example above |
 | --- | --- | --- |
-| `にんしょ` | Default | Both |
-| `認証 コード` | Default | 認証コードが届かない |
-| `認証 -コード` | Default | 二段階認証の設定 |
-| `設定 コード` | `mode="any"` | Both (either term) |
-| `認証 設定` | `mode="all"` | 二段階認証の設定 |
-| `認証 設定` | `mode="phrase"` | Neither (の separates the two words) |
+| `いーは` | Default | ポラーノの広場 |
+| `ポラーノ 風` | Default | ポラーノの広場 |
+| `風 -猫` | Default | ポラーノの広場 |
+| `風 猫` | `mode="any"` | Both |
+| `イーハトーヴォ 風` | `mode="all"` | ポラーノの広場 |
+| `イーハトーヴォ 風` | `mode="phrase"` | Neither (のすきとおった separates the words) |
 
 Use `mode="all"` for whole terms, `mode="phrase"` for adjacent terms in order, or `mode="natural"` to search by keywords from a question.
 
@@ -111,72 +112,91 @@ print(rs.rank("pasword", titles, fuzzy=True))
 # ['Reset your password']
 ```
 
-## Build an article search
+## Search long documents
 
-If you search the same articles on each keystroke, add them to an `Index` once.
+Use an `Index` for repeated searches. Here we put the three phrases on separate lines so each result can point back to its source.
 
-### Show suggestions and highlighted snippets
+```python
+from roughsearch import Index
 
-Call `suggest()` as the user types. Use `search()` to display each matching title with a highlighted excerpt from the body.
+text = """あのイーハトーヴォのすきとおった風、
+夏でも底に冷たさをもつ青いそら、
+うつくしい森で飾られたモリーオ市"""
+
+with Index() as index:
+    index.add_text("ポラーノの広場", text, split="line")
+
+    print(index.suggest("もりーお"))
+    # ['モリーオ']
+
+    hit = index.search("森 モリーオ", mode="auto", limit=1)[0]
+    print(hit.path, hit.line_start, hit.content)
+    # ポラーノの広場 3 うつくしい森で飾られたモリーオ市
+
+    print(hit.snippet)
+    # うつくしい<mark>森</mark>で飾られた<mark>モリーオ</mark>市
+
+    print(index.context(hit, before=1, after=0)[0].strip())
+    # 夏でも底に冷たさをもつ青いそら、
+```
+
+Use `hit.content` for plain text and `hit.snippet` for highlighted HTML. `context()` also retrieves neighboring passages.
+
+### Search the full book
+
+Run this command from the repository root to download *ポラーノの広場* directly from Aozora Bunko and search the full text for いーは.
+
+```sh
+python demo/aozora.py --query いーは --save polano.txt
+```
+
+Omit `--save polano.txt` to avoid saving the text. To reuse the file, call `index.add_file("polano.txt", split="sentence")`. Line numbers refer to the saved text after removing ruby and editorial notes.
+
+### Select passages for an AI assistant
+
+`mode="auto"` starts with phrase matches. If needed, it expands the search to prefixes, likely typos and keywords from the question.
+
+- `max_chars=4000` caps the total length of the returned plain text at 4,000 characters.
+- `diversify=True` removes near duplicates and prioritizes results from different files.
+- `Index("books.index")` keeps the index between runs. Adding a file again replaces its previous passages.
+
+### Filter and count results by author
+
+Use `filters` to limit results to one author and `facets` to count matches for each author.
 
 ```python
 from roughsearch import Index
 
 with Index() as index:
-    index.add(1, "アプリで認証を有効にします。", title="二段階認証の設定")
-    index.add(2, "認証コードを再送してください。", title="認証コードが届かない")
-
-    print(index.suggest("にんしょ"))
-    # ['認証']
-
-    for hit in index.search("認証 コード"):
-        print(hit.id, hit.title)
-        print(hit.snippet)
-    # 2 認証コードが届かない
-    # <mark>認証コード</mark>を再送してください。
-```
-
-### Save articles and filter by category
-
-An in-memory `Index()` lasts until you close it. To keep your articles between runs, pass a directory and reopen it the next time you search.
-
-```python
-from roughsearch import Index
-
-with Index("articles.index") as index:
     index.upsert_many([
-        (1, "二段階認証の設定", "アプリで認証を有効にします。", {"category": "設定"}),
-        (2, "認証コードが届かない", "認証コードを再送してください。", {"category": "トラブル"}),
+        (1, "ポラーノの広場", "あのイーハトーヴォのすきとおった風", {"author": "宮沢賢治"}),
+        (2, "吾輩は猫である", "吾輩は猫である。名前はまだ無い。", {"author": "夏目漱石"}),
     ])
 
-with Index("articles.index") as index:
-    print(index.search_ids("認証", filters={"category": "設定"}))
+    print(index.search_ids("風 猫", mode="any", filters={"author": "宮沢賢治"}))
     # [1]
 
-    page = index.search_page("認証", facets=["category"])
-    print(page.total, sorted(page.facets["category"].items()))
-    # 2 [('トラブル', 1), ('設定', 1)]
+    page = index.search_page("風 猫", mode="any", facets=["author"])
+    print(page.total, sorted(page.facets["author"].items()))
+    # 2 [('夏目漱石', 1), ('宮沢賢治', 1)]
 ```
 
-Each tuple contains an ID, title, body and metadata. Reuse an ID to replace the entire article. To remove an article, call `index.delete(2)` with its ID.
-
-Use `facets` for counts beside each category. To fetch the next page, repeat the same query and options with `cursor=page.next_cursor`. The last page has a `next_cursor` of `None`.
+Each row contains an ID, title, body and metadata. Reuse an ID to replace the record or call `index.delete(2)` to remove it. To fetch the next page, pass `cursor=page.next_cursor` with the same search options until the cursor is `None`.
 
 ## Japanese text analysis
 
-You can analyze Japanese text on its own. For example, keep 東京都 as a single noun or split it into 東京 and 都.
+You can also extract nouns and readings independently of search.
 
 ```python
 import roughsearch as rs
 
-text = "東京都で検索エンジンを作った。"
-print(rs.nouns(text))            # ['東京都', '検索エンジン']
-print(rs.nouns(text, mode="A"))  # ['東京', '都', '検索', 'エンジン']
-print(rs.reading("東京都"))      # トウキョウト
-print(rs.romaji("認証"))         # ninshou
+text = "あのイーハトーヴォのすきとおった風"
+print(rs.nouns(text))      # ['イーハトーヴォ', '風']
+print(rs.reading("風"))    # カゼ
+print(rs.romaji("風"))     # kaze
 ```
 
-Use `rs.tokenize(text)` to include particles and punctuation. Use `rs.analyze(text)` for each word’s part of speech, dictionary form, reading and position in the text.
+Use `rs.tokenize(text)` for a list of words or `rs.analyze(text)` for parts of speech, dictionary forms, readings and offsets.
 
 ## Try it in your browser
 
@@ -192,8 +212,8 @@ We indexed short synthetic documents and searched for 認証, retrieving the top
 
 | Documents | Indexing time | Search time | Peak memory |
 | ---: | ---: | ---: | ---: |
-| 10,000 | 1.11 s | 0.43 ms | 141 MiB |
-| 100,000 | 9.68 s | 1.31 ms | 151 MiB |
+| 10,000 | 0.89 s | 0.37 ms | 143 MiB |
+| 100,000 | 10.44 s | 1.19 ms | 151 MiB |
 
 [Measured](benchmarks/measure.py) on Linux with 4 vCPUs, Python 3.13 and the Core dictionary. Peak memory is the sampled RSS of the entire process. Results vary with document length and query.
 

@@ -1,7 +1,7 @@
 """One-off searches over Python iterables."""
 
 from collections.abc import Iterable, Mapping, Sequence
-from typing import TypeVar
+from typing import Literal, TypeVar
 
 from roughsearch.analysis import Dictionary, PathArg
 from roughsearch.index import Index, SearchMode
@@ -16,7 +16,7 @@ def search(
     fields: Sequence[str] | None = None,
     limit: int = 20,
     offset: int = 0,
-    mode: SearchMode = "prefix",
+    mode: SearchMode | Literal["auto"] = "prefix",
     fuzzy: bool = False,
     variants: bool = True,
     dictionary: Dictionary = "auto",

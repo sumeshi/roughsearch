@@ -181,3 +181,33 @@ def test_official_download(monkeypatch):
     )
     with pytest.raises(ValueError):
         download("ポラーノの広場")
+
+
+def test_markdown_citations_and_path(tmp_path):
+    doc = "# Guide\n```python\n# A comment\nvalue = 1\n```\n## Notes\nWind"
+    path = tmp_path / "PolanoGuide.md"
+    path.write_text(doc, encoding="utf-8")
+    assert [c.heading for c in rs.chunks(doc, split="markdown")] == ["Guide", "Notes"]
+    with rs.Index() as index:
+        assert index.add_file(path) == 2
+        hits = index.search("PolanoGuide.md Wind")
+        assert len(hits) == 1
+        hit = hits[0]
+        assert hit.title == "Notes" and hit.line_start == 6
+        assert hit.content == doc[hit.start : hit.end]
+        assert index.search("comment")[0].title == "Guide"
+        with pytest.raises(ValueError):
+            index.add(1, "text", metadata={"_rs_path": str(path)})
+
+
+def test_stats_preserve_reader_snapshot_after_replacements(tmp_path):
+    with rs.Index(tmp_path) as writer:
+        writer.add(0, "first")
+        with rs.Index(tmp_path, read_only=True) as reader:
+            for n in range(12):
+                writer.add(n, "updated")
+            assert reader.stats().documents == 1
+            assert reader.search_ids("first") == [0]
+            reader.reload()
+            assert reader.stats().documents == 12
+            assert reader.stats().size_bytes > 0

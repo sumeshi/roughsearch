@@ -282,13 +282,14 @@ class Index:
                 if file.suffix.lower() in (".md", ".markdown")
                 else "paragraph"
             )
-        return self.add_text(
+        return self._add_passages(
             str(file),
             file.read_text(encoding=encoding),
             split=split,
             max_chars=max_chars,
             overlap=overlap,
             metadata=metadata,
+            tags=str(file).replace("\n", " ").replace("\r", " "),
         )
 
     def add_text(
@@ -302,6 +303,27 @@ class Index:
         metadata: Metadata | None = None,
     ) -> int:
         """Atomically replace a named text. Empty input removes its old passages."""
+        return self._add_passages(
+            path,
+            text,
+            split=split,
+            max_chars=max_chars,
+            overlap=overlap,
+            metadata=metadata,
+            tags="",
+        )
+
+    def _add_passages(
+        self,
+        path: str,
+        text: str,
+        *,
+        split: Split,
+        max_chars: int,
+        overlap: int,
+        metadata: Metadata | None,
+        tags: str,
+    ) -> int:
         if not isinstance(path, str) or not path:
             raise ValueError("expected a nonempty source path")
         if metadata and any(k.startswith("_rs_") for k in metadata):
@@ -328,7 +350,7 @@ class Index:
                     _key(prefix + str(n)),
                     part.heading,
                     part.content,
-                    "",
+                    tags,
                     *metadata_terms(info),
                 )
             )

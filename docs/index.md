@@ -6,6 +6,7 @@
 - [重複候補の検出](#重複候補の検出)
 - [一時的な検索](#一時的な検索)
 - [保存と一括更新](#保存と一括更新)
+- [長文と会話履歴の検索](#長文と会話履歴の検索)
 - [検索モード](#検索モード)
 - [絞り込みと検索結果](#絞り込みと検索結果)
 - [集計とページ送り](#集計とページ送り)
@@ -220,9 +221,74 @@ with rs.Index(weights={"title": 2, "tags": 1.5, "body": 1}) as index:
 
 **全件同期**　`prune=True` は入力にない既存文書をすべて削除します。空の入力の場合も同様です。元データの全件を渡す場合に限って指定してください。
 
-`stats()` は有効な文書数、異なる単語の総数、セグメント数、Tantivy が報告するセグメントの使用バイト数を返します。語彙には読みや N-gram を含めません。単語辞書を走査するため、検索ごとの呼び出しは避けてください。
+`stats()` は有効な文書数、異なる単語の総数、セグメント数、Tantivy が報告するセグメントの使用バイト数を返します。語彙には読みや N-gram を含めません。セグメント統合で古いファイルが消えた場合、容量だけは最新のファイルから取得します。単語辞書を走査するため、検索ごとの呼び出しは避けてください。
 
-**旧版からの切り替え**　0.2.0a3 で文書ごとに正規化した語、読み、原文上の位置を保存する形式に変更しました。保存形式やシステム辞書の種類・版、ユーザー辞書の内容が異なると `ValueError` を返します。自動移行は行いません。元の文書から新しいディレクトリに再登録してください。DuckDB 版の `.duckdb` ファイルは [専用クライアント](duckdb-ja.md) で開きます。
+**旧版からの切り替え**　0.2.0a4 で識別子の検索に対応したため、以前のインデックスは再作成が必要です。保存形式やシステム辞書の種類・版、ユーザー辞書の内容が異なると `ValueError` を返します。自動移行は行いません。元の文書から新しいディレクトリに再登録してください。DuckDB 版の `.duckdb` ファイルは [専用クライアント](duckdb-ja.md) で開きます。
+
+## 長文と会話履歴の検索
+
+`add_file(path)` は指定したファイルを読み、`add_text(path, text)` は渡した文章を登録します。戻り値は登録した区間の数です。同じパスで再登録すると、そのパスの古い区間を一度に置き換えます。空文字を登録すると削除できます。保存先を指定しておけば、次回は元ファイルを読み直す必要がありません。
+
+```python
+from roughsearch import Index
+
+with Index() as index:
+    text = "あのイーハトーヴォのすきとおった風、\n夏でも底に冷たさをもつ青いそら、\nうつくしい森で飾られたモリーオ市"
+    index.add_text("ポラーノの広場", text, split="line")
+    hit = index.search("もりーお", mode="auto", max_chars=200, diversify=True)[0]
+    assert hit.line_start == hit.line_end == 3
+    assert text[hit.start:hit.end] == hit.content
+    print(index.context(hit, before=1, after=0))
+```
+
+| `split` | 分割単位 |
+| --- | --- |
+| `"paragraph"` | 空行で区切った段落を指定文字数までまとめる。通常のテキストの既定値 |
+| `"markdown"` | 行頭の `#` で始まる見出しごとに分け、見出しをタイトルにする。`.md` と `.markdown` の既定値 |
+| `"sentence"` | 句点、感嘆符、疑問符、文末のピリオド、改行で区切る |
+| `"line"` | 改行ごとに分ける。会話やログ向け |
+
+- 登録時の `max_chars` は 1 区間の上限で、既定は 1,200 文字です。長い行もこの長さで分割します。`overlap` は次の区間に残す直前の文字数です。既定は 0 で、上限未満を指定します。インデックスを作らずに分割する場合は `rs.chunks(text, split="markdown")` を使えます。
+- `hit.path` は登録時の名前です。`add_file()` はファイルパスもタグとして検索対象にします。`add_text()` の名前は出典としてだけ使います。行番号は 1 始まりで末尾を含みます。`start` と `end` は 0 始まりで末尾を含みません。ファイルの改行は読み込み時に LF に統一します。既定は UTF-8 です。`encoding` で変更できます。
+- `index.context(hit, before=1, after=1)` は、前後の区間と一致した区間の全文を順にリストで返します。重複部分も残ります。更新で元の区間が失われた場合は再検索してください。`_rs_` で始まるメタデータ名は予約済みです。
+
+### 検索条件と文字数の調整
+
+`index.search()` と `index.search_ids()`、`rs.search()` で `mode="auto"` を使えます。フレーズ一致、既定の検索、入力ミスを許した検索、重要語の検索の順に不足分を補います。除外語とフィルターは引き継ぎます。5 文字未満の語だけなら自動では誤字を許容しません。重要語で補うのは異なる語が 2 つ以上一致する場合です。段階ごとにスコアの尺度が異なるため、結果は返された順に使用してください。
+
+`index.search()` の追加オプションは組み合わせて使えます。
+
+- `max_chars` は返す `hit.content` の合計文字数です。最後の区間は可能な限り一致箇所の周辺を残します。タイトル、HTML の抜粋、メタデータは含みません。LLM のトークン数とは異なります。`hit.matches` の本文位置は切り出し前の区間を基準にするため、表示位置は `match.start - hit.content_offset` です。
+- `diversify=True` は空白や大文字小文字の違いを吸収して重複を除きます。40 文字以上の本文では連続 5 文字の出現回数を比較し、長い方の 90% 以上が共通なら先頭の結果を残します。同じファイルの 2 件目以降はほかのファイルの後に回します。
+- 日時や重要度による並べ替えと重複排除は、上位 `candidates` 件（既定 100、最低でも `offset + limit` 件）を対象にします。全件からの抽出が必要な条件には `filters` を使います。
+
+### 新しい記録や重要な記録を優先する
+
+```python
+from datetime import timedelta
+import roughsearch as rs
+
+with rs.Index() as index:
+    index.add(1, "読書会は月曜", metadata={"date": "2026-01-01", "priority": 0.1})
+    index.add(2, "読書会は水曜", metadata={"date": "2026-01-08", "priority": 0.8})
+    recent = rs.Recency("date", half_life=timedelta(days=7))
+    hits = index.search("読書会", recency=recent, importance="priority")
+    print(hits[0].content)
+```
+
+日時は ISO 形式の文字列または Unix 秒です。時差を省略すると UTC として扱います。新しさによる加点は登録直後に元のスコアの `weight` 倍（既定 1）、`half_life` ごとに半減します。`importance` には 0〜1 の数値が入った項目名を指定します。両方を指定すると加点を合算します。項目がなければ加点しません。
+
+### 外部の検索結果と統合する
+
+`rs.fuse()` に同じ ID 体系の順位リストを渡すと、RRF で統合した ID を返します。同じリスト内の重複は初出だけを使います。順位は 1 始まりで、各リストの `weight / (k + 順位)` を合計します。`k` の既定は 60、同点は初出順です。
+
+```python
+import roughsearch as rs
+
+lexical = ["風", "森"]
+semantic = ["森", "空"]
+assert rs.fuse(lexical, semantic) == ["森", "風", "空"]
+```
 
 ## 検索モード
 
@@ -282,6 +348,10 @@ with rs.Index() as index:
 隣接する読みを最大8語、カナの UTF-8 表現で192バイトまで連結します。空白・句読点・対象外の助詞・フィールドの境界を越えません。人名・地名の読みは Sudachi の辞書に依存します。固有の読みはユーザー辞書で指定できます。
 
 `variants=True` は `ninsyou`、`ninnshou`、`tokyo`、かなに続く未確定の英字、一部の異体字、`Python` や `API` など[登録済みの英語名](../rust/variants.rs)のカナ読みを検索候補に加えます。長音の省略などで別の語にも一致する場合があります。`Index(variants=False)` で追加の展開と漢字から同音語への照合を無効にできます。通常のかな・ローマ字検索と読みの連結は有効です。設定を変えても索引の再作成は不要です。
+
+### コードやパスを検索する
+
+`getUserById` は `get id`、`HTTPConnectionError` は `http error`、`src/roughsearch/index.py` は `index.py` で検索できます。`search_documents` のような名前は `search documents` でも検索できます。元の文字列も検索対象に残ります。
 
 ## 絞り込みと検索結果
 
@@ -426,10 +496,25 @@ uv run --locked pytest
 uv run --locked pytest tests/test_relevance.py
 uv run --locked python benchmarks/measure.py --documents 10000 --repeat 30
 uv run --locked python benchmarks/compare.py
+uv run --locked python benchmarks/retrieval.py --mode auto --repeat 10
 uv run --locked python benchmarks/matcher.py
 uv run --locked --no-dev python demo/server.py
 uv build -C 'build-args=--compatibility pypi --locked'
 ```
+
+[検索品質の評価](../benchmarks/retrieval.py)にはデモの抜粋 100 件と技術文書、コード、ログ、会話、FAQ の例を合わせた 132 件を使います。正解のある 38 問は上位 10 件での再現率、最初の正解の逆順位、順位を考慮した利得を質問ごとに求めて平均します。正解のない 4 問は別に集計します。
+
+| 検索方法 | Recall@10 | MRR@10 | nDCG@10 |
+| --- | ---: | ---: | ---: |
+| 0.2.0a3 既定 | 0.676 | 0.651 | 0.654 |
+| 0.2.0a4 既定 | 0.808 | 0.783 | 0.786 |
+| 0.2.0a4 自動 | 0.992 | 1.000 | 0.995 |
+
+Core 辞書 20260116 と Python 3.13 を使用しました。開発時に参照した小規模な問題集なので、未知のデータでの精度を保証する値ではありません。たとえば「ねこ」の正解に「山猫」、「とら」の正解に「猛虎」を含めています。読みが「ヤマネコ」「モウコ」のため、いずれも自動検索では拾えませんでした。
+
+`--sources` を指定すると、このリポジトリの Python と Rust ファイルを登録し、関数の定義 10 件が上位 5 件に入るかを確認します。出典のファイル名、行番号、本文の文字位置も照合します。
+
+同じスクリプトで SQLite FTS5（unicode61、前方一致の AND 検索）、ripgrep（インストール済みの場合、大文字小文字を無視した固定文字列検索）も試せます。`--meilisearch /path/to/meilisearch` を追加すると一時ディレクトリでローカルサーバーを起動します。Meilisearch 1.60.1 で確認しました。検索構文、順位付け、プロセス起動や通信の有無が異なるので、時間の比較には注意が必要です。
 
 [検索精度のテストデータ](../benchmarks/relevance.json) は小規模な日英混在の文書と、期待する上位集合・順位条件の組み合わせです。テストでは ID、抜粋付き検索、総件数の整合性も確認します。
 

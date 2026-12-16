@@ -3,12 +3,42 @@ use crate::{NativeIndex, Row, document_id, query::exact_filter, runtime_error};
 use pyo3::{PyResult, exceptions::PyValueError};
 use std::collections::HashSet;
 use tantivy::{
-    DocSet, TERMINATED, TantivyDocument,
+    DocSet, IndexReader, ReloadPolicy, Searcher, TERMINATED, TantivyDocument,
     schema::{IndexRecordOption, Value},
 };
 
 pub type Changes = (usize, usize, usize, usize);
 pub type Stats = (u64, usize, usize, u64);
+
+// A merge can unlink old segment files while the pinned searcher is still
+// readable. Tantivy reopens those paths to measure size. In that case measure
+// the current physical index without advancing the caller's manual snapshot.
+fn storage_bytes(snapshot: &Searcher) -> PyResult<u64> {
+    let index = snapshot.index();
+    let mut searcher = snapshot.clone();
+    for _ in 0..3 {
+        match searcher.space_usage() {
+            Ok(usage) => return Ok(usage.total().get_bytes()),
+            Err(error) => {
+                let current = index.searchable_segment_ids().map_err(runtime_error)?;
+                if searcher
+                    .segment_readers()
+                    .iter()
+                    .all(|s| current.contains(&s.segment_id()))
+                {
+                    return Err(error.into());
+                }
+                let reader: IndexReader = index
+                    .reader_builder()
+                    .reload_policy(ReloadPolicy::Manual)
+                    .try_into()
+                    .map_err(runtime_error)?;
+                searcher = reader.searcher();
+            }
+        }
+    }
+    Ok(searcher.space_usage()?.total().get_bytes())
+}
 
 impl NativeIndex {
     pub fn statistics(&self) -> PyResult<Stats> {
@@ -37,7 +67,7 @@ impl NativeIndex {
             searcher.num_docs(),
             vocabulary.len(),
             searcher.segment_readers().len(),
-            searcher.space_usage()?.total().get_bytes(),
+            storage_bytes(&searcher)?,
         ))
     }
 
