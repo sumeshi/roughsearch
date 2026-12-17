@@ -278,6 +278,50 @@ impl NativeIndex {
         ))
     }
 
+    // In automatic mode, prefer literal Japanese text over normalized or
+    // phonetic matches. Inspect stored text only, before building snippets.
+    fn ranked_docs(
+        &self,
+        searcher: &Searcher,
+        query: &dyn Query,
+        limit: isize,
+        offset: isize,
+        prefer: Option<(&str, isize)>,
+    ) -> PyResult<Vec<(f32, DocAddress)>> {
+        let Some((needle, pool)) = prefer else {
+            return self.top_docs(searcher, query, limit, offset);
+        };
+        if offset != 0 || limit < 0 {
+            return Err(PyValueError::new_err(
+                "literal ranking expects a nonnegative limit and zero offset",
+            ));
+        }
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        let docs = self.top_docs(searcher, query, pool.max(limit), 0)?;
+        if docs.len() <= 1 {
+            return Ok(docs);
+        }
+        let size = (limit as usize).min(docs.len());
+        let mut literal = Vec::with_capacity(size);
+        let mut other = Vec::with_capacity(size);
+        for item in docs {
+            let doc: TantivyDocument = searcher.doc(item.1).map_err(runtime_error)?;
+            let (title, body, _) = self.fields.stored(&doc)?;
+            if title.contains(needle) || body.contains(needle) {
+                literal.push(item);
+                if literal.len() == size {
+                    break;
+                }
+            } else if other.len() < size {
+                other.push(item);
+            }
+        }
+        literal.extend(other.into_iter().take(size - literal.len()));
+        Ok(literal)
+    }
+
     fn top_docs(
         &self,
         searcher: &Searcher,
@@ -305,14 +349,22 @@ impl NativeIndex {
 
 // The fast field lets search_ids skip document decompression and highlighting.
 fn document_id(searcher: &Searcher, address: DocAddress) -> PyResult<String> {
-    let fields = searcher.segment_reader(address.segment_ord).fast_fields();
-    let ids = fields
+    id_at(&id_column(searcher, address.segment_ord)?, address.doc_id)
+}
+
+fn id_column(searcher: &Searcher, segment: u32) -> PyResult<tantivy::columnar::StrColumn> {
+    searcher
+        .segment_reader(segment)
+        .fast_fields()
         .str("id")
         .map_err(runtime_error)?
-        .ok_or_else(|| runtime_error("missing id field"))?;
+        .ok_or_else(|| runtime_error("missing id field"))
+}
+
+fn id_at(ids: &tantivy::columnar::StrColumn, doc_id: u32) -> PyResult<String> {
     let ord = ids
         .ords()
-        .first(address.doc_id)
+        .first(doc_id)
         .ok_or_else(|| runtime_error("missing document id"))?;
     let mut id = String::new();
     if !ids.ord_to_str(ord, &mut id)? {
@@ -440,34 +492,47 @@ impl NativeIndex {
         })
     }
 
+    #[pyo3(signature = (request, limit, offset, prefer=None))]
     fn search_ids(
         &self,
         py: Python<'_>,
         request: &Request,
         limit: isize,
         offset: isize,
+        prefer: Option<(&str, isize)>,
     ) -> PyResult<Vec<String>> {
         py.detach(|| {
             let searcher = self.reader.searcher();
             let plan = self.plan(&searcher, request)?;
-            self.top_docs(&searcher, &*plan.query, limit, offset)?
-                .into_iter()
-                .map(|(_, address)| document_id(&searcher, address))
+            let docs = self.ranked_docs(&searcher, &*plan.query, limit, offset, prefer)?;
+            // Open each segment's fast field at most once for this snapshot.
+            let mut columns = vec![None; searcher.segment_readers().len()];
+            docs.into_iter()
+                .map(|(_, address)| {
+                    let slot = &mut columns[address.segment_ord as usize];
+                    let ids = match slot {
+                        Some(ids) => ids,
+                        None => slot.insert(id_column(&searcher, address.segment_ord)?),
+                    };
+                    id_at(ids, address.doc_id)
+                })
                 .collect()
         })
     }
 
+    #[pyo3(signature = (request, limit, offset, prefer=None))]
     fn search(
         &self,
         py: Python<'_>,
         request: &Request,
         limit: isize,
         offset: isize,
+        prefer: Option<(&str, isize)>,
     ) -> PyResult<Vec<Hit>> {
         py.detach(|| {
             let searcher = self.reader.searcher();
             let plan = self.plan(&searcher, request)?;
-            self.top_docs(&searcher, &*plan.query, limit, offset)?
+            self.ranked_docs(&searcher, &*plan.query, limit, offset, prefer)?
                 .into_iter()
                 .map(|(score, addr)| self.hit(&searcher, score, addr, &plan.highlights))
                 .collect()

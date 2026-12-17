@@ -47,6 +47,7 @@ Rebuild indexes created with older dictionaries from the original documents in a
 | Rank items in a list | `rs.rank(query, items)` | Original matching items in relevance order |
 | Search titles and bodies together | `rs.search(query, docs)` | Matching documents |
 | Search an existing collection | `index.search(query)` | Hits with IDs, scores and snippets |
+| [Search as you type](docs/index.md#入力中の検索) | `index.search_stream(queries)` | Async iterator yielding the latest query and its hits |
 
 ### Match and highlight text
 
@@ -200,8 +201,8 @@ We indexed short synthetic documents and searched for 認証, retrieving the top
 
 | Documents | Indexing time | Search time | Peak memory |
 | ---: | ---: | ---: | ---: |
-| 10,000 | 1.05 s | 0.38 ms | 172 MiB |
-| 100,000 | 11.24 s | 1.23 ms | 178 MiB |
+| 10,000 | 0.81 s | 0.29 ms | 153 MiB |
+| 100,000 | 11.25 s | 1.11 ms | 166 MiB |
 
 [Measured](benchmarks/measure.py) on Linux with 4 vCPUs, Python 3.15.2 and the Core dictionary. Peak memory is the sampled RSS of the entire process. Results vary with document length and query.
 

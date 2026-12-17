@@ -3,12 +3,12 @@
 
 use std::ops::Bound::Excluded;
 
-use tantivy::Term;
 use tantivy::query::{
-    BooleanQuery, BoostQuery, ConstScoreQuery, DisjunctionMaxQuery, FuzzyTermQuery,
-    InvertedIndexRangeQuery, PhraseQuery, Query, TermQuery,
+    BooleanQuery, BoostQuery, ConstScoreQuery, DisjunctionMaxQuery, EnableScoring, Explanation,
+    FuzzyTermQuery, InvertedIndexRangeQuery, PhraseQuery, Query, Scorer, TermQuery, Weight,
 };
 use tantivy::schema::{Field, IndexRecordOption};
+use tantivy::{DocId, DocSet, SegmentReader, Term};
 
 use crate::Fields;
 use crate::analyzer::{EDGE_LIMIT, Form, Part, Word};
@@ -23,12 +23,78 @@ const READING_PREFIX: f32 = 2.0;
 const PARTIAL: f32 = 1.0;
 const SECONDARY: f32 = 0.15;
 
+// Apply the fixed tier and BM25 to the same posting cursor. Two clauses
+// for the same term would decode and merge every matching document twice.
+#[derive(Clone, Debug)]
+struct Tier<T> {
+    inner: T,
+    base: f32,
+}
+
+impl<Q: Query + Clone + 'static> Query for Tier<Q> {
+    fn weight(&self, scoring: EnableScoring<'_>) -> tantivy::Result<Box<dyn Weight>> {
+        let inner = self.inner.weight(scoring)?;
+        if !scoring.is_scoring_enabled() {
+            return Ok(inner);
+        }
+        Ok(Box::new(Tier {
+            inner,
+            base: self.base,
+        }))
+    }
+    fn query_terms<'a>(&'a self, visit: &mut dyn FnMut(&'a Term, bool)) {
+        self.inner.query_terms(visit);
+    }
+}
+
+impl Weight for Tier<Box<dyn Weight>> {
+    fn scorer(&self, reader: &SegmentReader, boost: f32) -> tantivy::Result<Box<dyn Scorer>> {
+        // Preserve the empty scorer so disjunctions can skip absent fields.
+        let inner = self.inner.scorer(reader, boost)?;
+        if inner.doc() == tantivy::TERMINATED {
+            return Ok(Box::new(tantivy::query::EmptyScorer));
+        }
+        Ok(Box::new(Tier {
+            inner,
+            base: self.base * boost,
+        }))
+    }
+    fn explain(&self, reader: &SegmentReader, doc: DocId) -> tantivy::Result<Explanation> {
+        let bm25 = self.inner.explain(reader, doc)?;
+        let mut result = Explanation::new("match tier + BM25", self.base + bm25.value());
+        result.add_const("match tier", self.base);
+        result.add_detail(bm25);
+        Ok(result)
+    }
+}
+
+impl DocSet for Tier<Box<dyn Scorer>> {
+    fn advance(&mut self) -> DocId {
+        self.inner.advance()
+    }
+    fn seek(&mut self, target: DocId) -> DocId {
+        self.inner.seek(target)
+    }
+    fn doc(&self) -> DocId {
+        self.inner.doc()
+    }
+    fn size_hint(&self) -> u32 {
+        self.inner.size_hint()
+    }
+}
+
+impl Scorer for Tier<Box<dyn Scorer>> {
+    fn score(&mut self) -> f32 {
+        self.base + self.inner.score()
+    }
+}
+
 fn exact(term: Term, score: f32, bm25_scale: f32) -> Clause {
     let query = TermQuery::new(term, IndexRecordOption::WithFreqs);
-    Box::new(BooleanQuery::union(vec![
-        Box::new(ConstScoreQuery::new(Box::new(query.clone()), score)),
-        Box::new(BoostQuery::new(Box::new(query), score * bm25_scale)),
-    ]))
+    Box::new(Tier {
+        inner: BoostQuery::new(Box::new(query), score * bm25_scale),
+        base: score,
+    })
 }
 
 fn prefix(mut term: Term, score: f32) -> Clause {
@@ -37,7 +103,10 @@ fn prefix(mut term: Term, score: f32) -> Clause {
     let lower = Excluded(term.clone());
     term.append_bytes(&[0xff]);
     let range = InvertedIndexRangeQuery::new(lower, Excluded(term));
-    Box::new(ConstScoreQuery::new(Box::new(range), score))
+    Box::new(Tier {
+        inner: ConstScoreQuery::new(Box::new(range), 0.0),
+        base: score,
+    })
 }
 
 impl Fields {

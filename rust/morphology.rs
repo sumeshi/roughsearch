@@ -32,6 +32,14 @@ static IDENTIFIER: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub fn normalize(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    if unicode_normalization::is_nfkc_quick(text.chars())
+        == unicode_normalization::IsNormalized::Yes
+    {
+        return text.to_lowercase();
+    }
     text.nfkc().collect::<String>().to_lowercase()
 }
 

@@ -47,6 +47,7 @@ python -m pip install "roughsearch[core] @ git+https://github.com/sumeshi/roughs
 | リストから候補を選ぶ | `rs.rank(query, items)` | 一致した元の要素をスコア順に並べたリスト |
 | タイトルと本文をまとめて検索する | `rs.search(query, docs)` | 一致した文書のリスト |
 | 登録済みの文書を繰り返し検索する | `index.search(query)` | ID、スコア、抜粋などを含む検索結果 |
+| [入力中に検索する](docs/index.md#入力中の検索) | `index.search_stream(queries)` | 最新の入力と検索結果を返す非同期イテレータ |
 
 ### 文字列を照合する
 
@@ -200,8 +201,8 @@ GitHub にログインし、[ブラウザ版のビルド一覧](https://github.c
 
 | 文書数 | 登録時間 | 検索時間 | 最大メモリ使用量 |
 | ---: | ---: | ---: | ---: |
-| 10,000 | 1.05 s | 0.38 ms | 172 MiB |
-| 100,000 | 11.24 s | 1.23 ms | 178 MiB |
+| 10,000 | 0.81 s | 0.29 ms | 153 MiB |
+| 100,000 | 11.25 s | 1.11 ms | 166 MiB |
 
 Linux（4 vCPU）、Python 3.15.2、Core 辞書で[計測](benchmarks/measure.py)しました。メモリ使用量は計測中に観測したプロセス全体の最大値です。文書の長さや検索語によって結果は変わります。
 

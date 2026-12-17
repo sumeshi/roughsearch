@@ -8,7 +8,7 @@ import json
 import math
 import struct
 import unicodedata
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import AsyncIterable, AsyncIterator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
@@ -479,7 +479,8 @@ class Index:
             return []
         size = max(limit + offset, candidates if rerank else 0)
         if mode == "auto":
-            hits = self._auto_hits(query, size, filters, fuzzy, candidates)
+            ranked = self._auto_hits(query, size, filters, fuzzy, candidates)
+            hits = [hit for hit in ranked.values() if hit is not None]
         else:
             hits = self._hits(self._query(query, mode, filters, fuzzy), size, 0)
         return select(
@@ -492,6 +493,57 @@ class Index:
             importance=importance,
         )
 
+    async def search_stream(
+        self,
+        queries: AsyncIterable[str],
+        limit: int = 10,
+        *,
+        filters: Filters | None = None,
+        fuzzy: bool = False,
+    ) -> AsyncIterator[tuple[str, list[Hit]]]:
+        """Run incremental prefix searches off the event loop, keeping only the latest input."""
+        import asyncio
+
+        pending: asyncio.Queue[str] = asyncio.Queue(maxsize=1)
+
+        async def receive() -> None:
+            previous = None
+            try:
+                async for text in queries:
+                    if not isinstance(text, str):
+                        raise TypeError("expected a string query")
+                    if text == previous:
+                        continue
+                    previous = text
+                    if pending.full():
+                        pending.get_nowait()
+                    pending.put_nowait(text)
+            finally:
+                pending.shutdown()
+
+        producer = asyncio.create_task(receive())
+        try:
+            while True:
+                try:
+                    query = await pending.get()
+                except asyncio.QueueShutDown:
+                    await producer
+                    return
+                if producer.done():
+                    await producer
+                hits = (
+                    await asyncio.to_thread(
+                        self.search, query, limit, filters=filters, fuzzy=fuzzy
+                    )
+                    if query.strip()
+                    else []
+                )
+                if pending.empty():
+                    yield query, hits
+        finally:
+            producer.cancel()
+            await asyncio.gather(producer, return_exceptions=True)
+
     def _auto_hits(
         self,
         query: str,
@@ -499,50 +551,39 @@ class Index:
         filters: Filters | None,
         fuzzy: bool,
         candidates: int,
-    ) -> list[Hit]:
-        hits = []
-        seen = set()
-        stages: list[tuple[SearchMode, bool]] = [
-            ("phrase", False),
-            ("prefix", False),
-        ]
+        *,
+        ids_only: bool = False,
+    ) -> dict[DocumentId, Hit | None]:
+        hits: dict[DocumentId, Hit | None] = {}
         positive = [w for w in query.split() if not w.startswith("-")]
+        stages: list[tuple[SearchMode, bool]] = [("phrase", False), ("prefix", False)]
         if fuzzy or any(len(w) >= 5 for w in positive):
             stages.append(("prefix", True))
-        if len(self.analyzer.keywords(" ".join(positive), limit=2)) >= 2:
-            stages.append(("natural", False))
+        stages.append(("natural", False))
+        prefer = None
+        if len(positive) == 1 and len(positive[0]) >= 2 and not positive[0].isascii():
+            prefer = (positive[0], max(size, candidates))
         for stage, typos in stages:
-            # Segmentation can vary with surrounding Japanese text (青いそら).
-            # Preserve a verbatim passage even when only its n-gram matched.
-            literal = (
-                stage == "prefix"
-                and not typos
-                and len(positive) == 1
-                and len(positive[0]) >= 2
-                and not positive[0].isascii()
-            )
-            batch = self._hits(
-                self._query(query, stage, filters, typos),
-                max(size, candidates) if literal or stage == "natural" else size,
-                0,
-            )
-            if literal:
-                needle = positive[0]
-                batch.sort(
-                    key=lambda h: needle not in h.content and needle not in h.title
-                )
-            for hit in batch:
-                # A single generic word such as "settings" or "会議"
-                # should not satisfy an otherwise unrelated question.
-                if stage == "natural" and len({m.term for m in hit.matches}) < 2:
-                    continue
-                if hit.id not in seen:
-                    hits.append(hit)
-                    seen.add(hit.id)
-                    if len(hits) == size:
-                        break
-            if len(hits) == size:
+            natural = stage == "natural"
+            if natural and len(self.analyzer.keywords(" ".join(positive), limit=2)) < 2:
                 break
+            request = self._query(query, stage, filters, typos)
+            literal = None if typos or natural else prefer
+            if ids_only and not natural:
+                for key in self._native.search_ids(request, size, 0, literal):
+                    hits.setdefault(_decode(key), None)
+                    if len(hits) == size:
+                        return hits
+                continue
+            pool = max(size, candidates) if natural else size
+            for row in self._native.search(request, pool, 0, literal):
+                hit = _hit(row)
+                # Don't satisfy an unrelated question with one generic word.
+                if natural and len({m.term for m in hit.matches}) < 2:
+                    continue
+                hits.setdefault(hit.id, hit)
+                if len(hits) == size:
+                    return hits
         # A complete kana reading can identify a kanji whose pronunciation
         # changes in a compound. Never choose between competing completions.
         if (
@@ -561,10 +602,8 @@ class Index:
                     for hit in self._hits(
                         self._query(term, "prefix", filters, False), size, 0
                     ):
-                        if hit.id not in seen and any(
-                            m.text == term for m in hit.matches
-                        ):
-                            hits.append(hit)
+                        if any(m.text == term for m in hit.matches):
+                            hits.setdefault(hit.id, hit)
                             if len(hits) == size:
                                 break
         return hits
@@ -628,12 +667,14 @@ class Index:
     ) -> list[DocumentId]:
         """Return matching IDs without loading stored documents."""
         if mode == "auto":
-            return [
-                hit.id
-                for hit in self.search(
-                    query, limit, offset=offset, mode=mode, filters=filters, fuzzy=fuzzy
-                )
-            ]
+            if any(type(n) is not int or n < 0 for n in (limit, offset)):
+                raise ValueError("expected nonnegative limit and offset")
+            if not limit:
+                return []
+            ranked = self._auto_hits(
+                query, limit + offset, filters, fuzzy, 100, ids_only=True
+            )
+            return list(ranked)[offset:]
         request = self._query(query, mode, filters, fuzzy)
         return [_decode(key) for key in self._native.search_ids(request, limit, offset)]
 

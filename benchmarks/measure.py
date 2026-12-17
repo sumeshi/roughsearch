@@ -101,6 +101,11 @@ def measure(root, args):
             if not args.input:
                 operations.update(
                     {
+                        "kana_prefix": lambda: index.search("にんしょ", 10),
+                        "kana_auto_ids": lambda: index.search_ids(
+                            "にんしょ", 10, mode="auto"
+                        ),
+                        "multi_term": lambda: index.search("認証 ガイド", 10),
                         "romaji_prefix": lambda: index.search_ids("nin", 10),
                         "natural": lambda: index.search_ids(
                             "Python で認証する方法", 10, mode="natural"
