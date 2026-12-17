@@ -6,8 +6,6 @@
 
 Roughsearch is a Python library for searching text in Japanese or English. You can search lists and documents without running a search server.
 
-Here are three phrases from Kenji Miyazawa’s [ポラーノの広場](https://www.aozora.gr.jp/cards/000081/card1935.html), split at the commas.
-
 ```python
 import roughsearch as rs
 
@@ -47,7 +45,7 @@ Rebuild indexes created with older dictionaries from the original documents in a
 | --- | --- | --- |
 | Check a string | `rs.match(query, text)` | `True` / `False` |
 | Rank items in a list | `rs.rank(query, items)` | Original matching items in relevance order |
-| Search titles and bodies together | `rs.search(query, books)` | Matching articles |
+| Search titles and bodies together | `rs.search(query, docs)` | Matching documents |
 | Search an existing collection | `index.search(query)` | Hits with IDs, scores and snippets |
 
 ### Match and highlight text
@@ -69,18 +67,18 @@ Use `key` with `rank()` to search only the title. By default `search()` searches
 ```python
 import roughsearch as rs
 
-books = [
-    {"id": 1, "title": "ポラーノの広場", "body": "あのイーハトーヴォのすきとおった風"},
-    {"id": 2, "title": "吾輩は猫である", "body": "吾輩は猫である。名前はまだ無い。"},
+docs = [
+    {"id": 1, "title": "夏の風景", "body": "あのイーハトーヴォのすきとおった風"},
+    {"id": 2, "title": "猫の紹介", "body": "名前はまだ無い。"},
 ]
 
-for book in rs.rank("ポラーノ", books, key=lambda b: b["title"]):
-    print(book["id"], book["title"])
-# 1 ポラーノの広場
+for doc in rs.rank("夏", docs, key=lambda doc: doc["title"]):
+    print(doc["id"], doc["title"])
+# 1 夏の風景
 
-for book in rs.search("名前", books):
-    print(book["id"], book["title"])
-# 2 吾輩は猫である
+for doc in rs.search("名前", docs):
+    print(doc["id"], doc["title"])
+# 2 猫の紹介
 ```
 
 Pass `fields=["name", "description"]` if your keys differ. Use `limit=5` to get only the top five matches.
@@ -91,11 +89,11 @@ By default, a space separates required terms. The last term can be incomplete. P
 
 | Query | Option | Matching titles in the example above |
 | --- | --- | --- |
-| `いーは` | Default | ポラーノの広場 |
-| `ポラーノ 風` | Default | ポラーノの広場 |
-| `風 -猫` | Default | ポラーノの広場 |
+| `いーは` | Default | 夏の風景 |
+| `夏 風` | Default | 夏の風景 |
+| `風 -猫` | Default | 夏の風景 |
 | `風 猫` | `mode="any"` | Both |
-| `イーハトーヴォ 風` | `mode="all"` | ポラーノの広場 |
+| `イーハトーヴォ 風` | `mode="all"` | 夏の風景 |
 | `イーハトーヴォ 風` | `mode="phrase"` | Neither (のすきとおった separates the words) |
 
 Use `mode="all"` for whole terms, `mode="phrase"` for adjacent terms in order, or `mode="natural"` to search by keywords from a question.
@@ -122,14 +120,14 @@ text = """あのイーハトーヴォのすきとおった風、
 うつくしい森で飾られたモリーオ市"""
 
 with Index() as index:
-    index.add_text("ポラーノの広場", text, split="line")
+    index.add_text("sample.txt", text, split="line")
 
     print(index.suggest("もりーお"))
     # ['モリーオ']
 
     hit = index.search("森 モリーオ", mode="auto", limit=1)[0]
     print(hit.path, hit.line_start, hit.content)
-    # ポラーノの広場 3 うつくしい森で飾られたモリーオ市
+    # sample.txt 3 うつくしい森で飾られたモリーオ市
 
     print(hit.snippet)
     # うつくしい<mark>森</mark>で飾られた<mark>モリーオ</mark>市
@@ -140,15 +138,7 @@ with Index() as index:
 
 Use `hit.content` for plain text and `hit.snippet` for highlighted HTML. `context()` also retrieves neighboring passages.
 
-### Search the full book
-
-Run this command from the repository root to download *ポラーノの広場* directly from Aozora Bunko and search the full text for いーは.
-
-```sh
-python demo/aozora.py --query いーは --save polano.txt
-```
-
-Omit `--save polano.txt` to avoid saving the text. To reuse the file, call `index.add_file("polano.txt", split="sentence")`. Line numbers refer to the saved text after removing ruby and editorial notes.
+Use `index.add_file("sample.txt", split="sentence")` to index a file one sentence at a time. [Download a sample][sample]
 
 ### Select passages for an AI assistant
 
@@ -156,27 +146,27 @@ Omit `--save polano.txt` to avoid saving the text. To reuse the file, call `inde
 
 - `max_chars=4000` caps the total length of the returned plain text at 4,000 characters.
 - `diversify=True` removes near duplicates and prioritizes results from different files.
-- `Index("books.index")` keeps the index between runs. Adding a file again replaces its previous passages.
+- `Index("docs.index")` keeps the index between runs. Adding a file again replaces its previous passages.
 
-### Filter and count results by author
+### Filter and count results by category
 
-Use `filters` to limit results to one author and `facets` to count matches for each author.
+Use `filters` to limit results to one category and `facets` to count matches for each category.
 
 ```python
 from roughsearch import Index
 
 with Index() as index:
     index.upsert_many([
-        (1, "ポラーノの広場", "あのイーハトーヴォのすきとおった風", {"author": "宮沢賢治"}),
-        (2, "吾輩は猫である", "吾輩は猫である。名前はまだ無い。", {"author": "夏目漱石"}),
+        (1, "夏の風景", "あのイーハトーヴォのすきとおった風", {"category": "自然"}),
+        (2, "猫の紹介", "名前はまだ無い。", {"category": "動物"}),
     ])
 
-    print(index.search_ids("風 猫", mode="any", filters={"author": "宮沢賢治"}))
+    print(index.search_ids("風 猫", mode="any", filters={"category": "自然"}))
     # [1]
 
-    page = index.search_page("風 猫", mode="any", facets=["author"])
-    print(page.total, sorted(page.facets["author"].items()))
-    # 2 [('夏目漱石', 1), ('宮沢賢治', 1)]
+    page = index.search_page("風 猫", mode="any", facets=["category"])
+    print(page.total, sorted(page.facets["category"].items()))
+    # 2 [('動物', 1), ('自然', 1)]
 ```
 
 Each row contains an ID, title, body and metadata. Reuse an ID to replace the record or call `index.delete(2)` to remove it. To fetch the next page, pass `cursor=page.next_cursor` with the same search options until the cursor is `None`.
@@ -198,7 +188,7 @@ Use `rs.tokenize(text)` for a list of words or `rs.analyze(text)` for parts of s
 
 ## Try it in your browser
 
-Search your own text and 100 passages from Japanese fiction in Aozora Bunko without installing Python. The demo colors individual words and shows stronger matches in darker shades.
+Search your own text and 100 sample documents without installing Python. The demo colors individual words and shows stronger matches in darker shades.
 
 Sign in to GitHub and open a successful [browser build](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml?query=branch%3Adevelop). Download `roughsearch-offline` from **Artifacts**, extract it and open `roughsearch-playground.html`.
 
@@ -218,3 +208,7 @@ We indexed short synthetic documents and searched for 認証, retrieving the top
 ## License
 
 Roughsearch uses the [MIT License](LICENSE). [Sudachi](https://github.com/WorksApplications/Sudachi) is licensed under Apache 2.0.
+
+The examples use excerpts from Kenji Miyazawa’s [ポラーノの広場](https://www.aozora.gr.jp/cards/000081/card1935.html) and Natsume Sōseki’s [吾輩は猫である](https://www.aozora.gr.jp/cards/000148/card789.html), both from [Aozora Bunko](https://www.aozora.gr.jp/). [Sources and contributor credits for all 10 demo texts](demo/books.json)
+
+[sample]: demo/README.md#青空文庫の原文で検索する

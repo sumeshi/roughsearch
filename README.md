@@ -6,8 +6,6 @@
 
 Roughsearch は、日本語と英語に対応した Python の検索ライブラリです。検索サーバーを用意せずに、手元のリストや文書を検索できます。
 
-宮沢賢治『[ポラーノの広場](https://www.aozora.gr.jp/cards/000081/card1935.html)』の一節を、読点で区切って検索してみます。
-
 ```python
 import roughsearch as rs
 
@@ -47,8 +45,8 @@ python -m pip install "roughsearch[core] @ git+https://github.com/sumeshi/roughs
 | --- | --- | --- |
 | 文字列に検索語が含まれるか調べる | `rs.match(query, text)` | `True` / `False` |
 | リストから候補を選ぶ | `rs.rank(query, items)` | 一致した元の要素をスコア順に並べたリスト |
-| 作品名と本文をまとめて検索する | `rs.search(query, books)` | 一致した作品のリスト |
-| 登録済みの作品を繰り返し検索する | `index.search(query)` | ID、スコア、抜粋などを含む検索結果 |
+| タイトルと本文をまとめて検索する | `rs.search(query, docs)` | 一致した文書のリスト |
+| 登録済みの文書を繰り返し検索する | `index.search(query)` | ID、スコア、抜粋などを含む検索結果 |
 
 ### 文字列を照合する
 
@@ -62,40 +60,40 @@ print(rs.match("いーは", text))      # True
 print(rs.highlight("いーは", text))  # あの<mark>イーハトーヴォ</mark>のすきとおった風
 ```
 
-### 作品名や本文で検索する
+### タイトルや本文で検索する
 
-作品名だけを検索するには `rank()` の `key` で対象を指定します。`search()` は既定で `title` と `body` の両方を検索します。どちらも元の辞書を返すため、検索結果から作品の ID を取得できます。
+タイトルだけを検索するには `rank()` の `key` で対象を指定します。`search()` は既定で `title` と `body` の両方を検索します。どちらも元の辞書を返すため、検索結果から文書の ID を取得できます。
 
 ```python
 import roughsearch as rs
 
-books = [
-    {"id": 1, "title": "ポラーノの広場", "body": "あのイーハトーヴォのすきとおった風"},
-    {"id": 2, "title": "吾輩は猫である", "body": "吾輩は猫である。名前はまだ無い。"},
+docs = [
+    {"id": 1, "title": "夏の風景", "body": "あのイーハトーヴォのすきとおった風"},
+    {"id": 2, "title": "猫の紹介", "body": "名前はまだ無い。"},
 ]
 
-for book in rs.rank("ポラーノ", books, key=lambda b: b["title"]):
-    print(book["id"], book["title"])
-# 1 ポラーノの広場
+for doc in rs.rank("夏", docs, key=lambda doc: doc["title"]):
+    print(doc["id"], doc["title"])
+# 1 夏の風景
 
-for book in rs.search("名前", books):
-    print(book["id"], book["title"])
-# 2 吾輩は猫である
+for doc in rs.search("名前", docs):
+    print(doc["id"], doc["title"])
+# 2 猫の紹介
 ```
 
 項目名が異なる場合は `fields=["name", "description"]` のように指定できます。上位 5 件だけを取得するには `limit=5` を渡します。
 
 ### 検索条件を変える
 
-空白で区切ると、すべての語を含む作品を検索します。最後の語は途中まで入力しても一致します。特定の語を除くには、先頭に `-` を付けます。
+空白で区切ると、すべての語を含む文書を検索します。最後の語は途中まで入力しても一致します。特定の語を除くには、先頭に `-` を付けます。
 
-| 検索語 | オプション | 上の例で一致する作品 |
+| 検索語 | オプション | 一致するタイトル |
 | --- | --- | --- |
-| `いーは` | 既定 | ポラーノの広場 |
-| `ポラーノ 風` | 既定 | ポラーノの広場 |
-| `風 -猫` | 既定 | ポラーノの広場 |
+| `いーは` | 既定 | 夏の風景 |
+| `夏 風` | 既定 | 夏の風景 |
+| `風 -猫` | 既定 | 夏の風景 |
 | `風 猫` | `mode="any"` | 両方 |
-| `イーハトーヴォ 風` | `mode="all"` | ポラーノの広場 |
+| `イーハトーヴォ 風` | `mode="all"` | 夏の風景 |
 | `イーハトーヴォ 風` | `mode="phrase"` | 該当なし（間に「のすきとおった」があるため） |
 
 `mode="all"` は各語の完全一致を求めます。`mode="phrase"` では指定した順に語が隣り合う場合だけ一致します。質問文から重要な語を選んで検索する場合は `mode="natural"` を使います。
@@ -112,7 +110,7 @@ print(rs.rank("pasword", titles, fuzzy=True))
 
 ## 長い文章を検索する
 
-同じ文章を繰り返し検索するときは `Index` に登録します。次の例では『ポラーノの広場』の一節を読点の位置で改行し、1 行ずつ検索します。
+同じ文章を繰り返し検索するときは `Index` に登録します。`split="line"` を指定すると、行ごとに検索できます。
 
 ```python
 from roughsearch import Index
@@ -122,14 +120,14 @@ text = """あのイーハトーヴォのすきとおった風、
 うつくしい森で飾られたモリーオ市"""
 
 with Index() as index:
-    index.add_text("ポラーノの広場", text, split="line")
+    index.add_text("sample.txt", text, split="line")
 
     print(index.suggest("もりーお"))
     # ['モリーオ']
 
     hit = index.search("森 モリーオ", mode="auto", limit=1)[0]
     print(hit.path, hit.line_start, hit.content)
-    # ポラーノの広場 3 うつくしい森で飾られたモリーオ市
+    # sample.txt 3 うつくしい森で飾られたモリーオ市
 
     print(hit.snippet)
     # うつくしい<mark>森</mark>で飾られた<mark>モリーオ</mark>市
@@ -140,15 +138,7 @@ with Index() as index:
 
 `hit.content` は本文、`hit.snippet` は一致箇所を強調した HTML です。`context()` で前後の文章も取得できます。
 
-### 青空文庫の全文で試す
-
-リポジトリのルートで次のコマンドを実行すると、青空文庫の公式サイトから『ポラーノの広場』を取得し、「いーは」で全文を検索します。
-
-```sh
-python demo/aozora.py --query いーは --save polano.txt
-```
-
-保存が不要な場合は `--save polano.txt` を省略できます。保存した本文を別のプログラムから検索するには、`index.add_file("polano.txt", split="sentence")` で 1 文ずつ登録します。行番号はルビや入力者注を取り除いたファイルに対応します。
+ファイルを検索する場合は `index.add_file("sample.txt", split="sentence")` で 1 文ずつ登録できます。[サンプルの取得方法][sample]
 
 ### AI に渡す文章を絞る
 
@@ -156,30 +146,30 @@ python demo/aozora.py --query いーは --save polano.txt
 
 - `max_chars=4000` は検索結果の本文を合計 4,000 文字以内に収めます。
 - `diversify=True` は似た文章の重複を減らし、異なるファイルの結果を優先します。
-- `Index("books.index")` のように保存先を指定すると、次回の起動時も検索できます。同じパスのファイルを再登録すると古い箇所も含めて置き換わります。
+- `Index("docs.index")` のように保存先を指定すると、次回の起動時も検索できます。同じパスのファイルを再登録すると古い箇所も含めて置き換わります。
 
-### 作家で絞り込む
+### カテゴリで絞り込む
 
-「風」か「猫」が登場する作品のうち、宮沢賢治の作品だけを探します。`filters` を外して `facets` を指定すると、作家ごとの件数も分かります。
+`filters` で検索対象を絞り込み、`facets` でカテゴリごとの件数を集計できます。
 
 ```python
 from roughsearch import Index
 
 with Index() as index:
     index.upsert_many([
-        (1, "ポラーノの広場", "あのイーハトーヴォのすきとおった風", {"author": "宮沢賢治"}),
-        (2, "吾輩は猫である", "吾輩は猫である。名前はまだ無い。", {"author": "夏目漱石"}),
+        (1, "夏の風景", "あのイーハトーヴォのすきとおった風", {"category": "自然"}),
+        (2, "猫の紹介", "名前はまだ無い。", {"category": "動物"}),
     ])
 
-    print(index.search_ids("風 猫", mode="any", filters={"author": "宮沢賢治"}))
+    print(index.search_ids("風 猫", mode="any", filters={"category": "自然"}))
     # [1]
 
-    page = index.search_page("風 猫", mode="any", facets=["author"])
-    print(page.total, sorted(page.facets["author"].items()))
-    # 2 [('夏目漱石', 1), ('宮沢賢治', 1)]
+    page = index.search_page("風 猫", mode="any", facets=["category"])
+    print(page.total, sorted(page.facets["category"].items()))
+    # 2 [('動物', 1), ('自然', 1)]
 ```
 
-登録する順番は ID、作品名、本文、メタデータです。同じ ID を指定すると更新でき、`index.delete(2)` で削除できます。次のページは同じ条件に `cursor=page.next_cursor` を加えて取得します。最後のページでは `next_cursor` が `None` になります。
+登録する順番は ID、タイトル、本文、メタデータです。同じ ID を指定すると更新でき、`index.delete(2)` で削除できます。次のページは同じ条件に `cursor=page.next_cursor` を加えて取得します。最後のページでは `next_cursor` が `None` になります。
 
 ## 日本語の解析
 
@@ -198,11 +188,11 @@ print(rs.romaji("風"))     # kaze
 
 ## ブラウザで試す
 
-Python をインストールせずに、自分の文章や青空文庫の小説から選んだ 100 件の抜粋を検索できます。単語ごとに色が付き、検索語との一致度が高いほど濃く表示されます。
+Python をインストールせずに、自分の文章や100 件のサンプル文書を検索できます。単語ごとに色が付き、検索語との一致度が高いほど濃く表示されます。
 
 GitHub にログインし、[ブラウザ版のビルド一覧](https://github.com/sumeshi/roughsearch/actions/workflows/playground.yaml?query=branch%3Adevelop)から成功したビルドを開きます。**Artifacts** の `roughsearch-offline` をダウンロードして展開し、`roughsearch-playground.html` を開きます。
 
-[<img src="docs/token-search.png" alt="「青」と「青い」の一致箇所と小説の検索結果" width="560">](docs/token-search.png)
+[<img src="docs/token-search.png" alt="「青」と「青い」の一致箇所と文書の検索結果" width="560">](docs/token-search.png)
 
 ## 検索速度の目安
 
@@ -218,3 +208,7 @@ Linux（4 vCPU）、Python 3.15.2、Core 辞書で[計測](benchmarks/measure.py
 ## ライセンス
 
 Roughsearch は [MIT ライセンス](LICENSE)、[Sudachi](https://github.com/WorksApplications/Sudachi) は Apache License 2.0 です。
+
+例文は[青空文庫](https://www.aozora.gr.jp/)の宮沢賢治『[ポラーノの広場](https://www.aozora.gr.jp/cards/000081/card1935.html)』と夏目漱石『[吾輩は猫である](https://www.aozora.gr.jp/cards/000148/card789.html)』から抜粋しました。[デモ全10作品の出典・入力者・校正者](demo/books.json)
+
+[sample]: demo/README.md#青空文庫の原文で検索する
