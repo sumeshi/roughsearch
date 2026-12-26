@@ -4,6 +4,7 @@ use pyo3::prelude::*;
 use std::collections::HashMap;
 use tantivy::query::{
     BooleanQuery, BoostQuery, ConstScoreQuery, DisjunctionMaxQuery, EmptyQuery, Occur, TermQuery,
+    TermSetQuery,
 };
 use tantivy::schema::IndexRecordOption;
 use tantivy::{Searcher, TantivyDocument, Term};
@@ -21,6 +22,7 @@ use crate::matcher::Mode;
 #[pyclass(name = "NativeQuery", frozen, module = "roughsearch._native")]
 pub struct Request {
     pub text: String,
+    filter_only: bool,
     pub mode: Mode,
     pub fuzzy: bool,
     filters: Filters,
@@ -32,7 +34,7 @@ pub struct Request {
 impl Request {
     #[new]
     fn new(
-        text: String,
+        text: Option<String>,
         mode: &str,
         fuzzy: bool,
         filters: Filters,
@@ -40,8 +42,14 @@ impl Request {
         source: Option<String>,
     ) -> PyResult<Self> {
         let mode = Mode::parse(mode, fuzzy).map_err(PyValueError::new_err)?;
+        if text.is_none() && filters.0.is_empty() && filters.1.is_empty() {
+            return Err(PyValueError::new_err(
+                "query=None requires at least one filter",
+            ));
+        }
         Ok(Self {
-            text,
+            filter_only: text.is_none(),
+            text: text.unwrap_or_default(),
             mode,
             fuzzy,
             filters,
@@ -66,7 +74,17 @@ impl Fields {
         let mut clauses: Vec<_> = filters
             .0
             .iter()
-            .map(|value| exact_filter(Term::from_field_text(self.metadata, value)))
+            .map(|values| -> Clause {
+                let term = |value: &String| Term::from_field_text(self.metadata, value);
+                match values.as_slice() {
+                    [] => Box::new(EmptyQuery),
+                    [value] => exact_filter(term(value)),
+                    _ => {
+                        let set = TermSetQuery::new(values.iter().map(term));
+                        Box::new(ConstScoreQuery::new(Box::new(set), 0.0))
+                    }
+                }
+            })
             .collect();
         for (lower, upper) in &filters.1 {
             let query = InvertedIndexRangeQuery::new(
@@ -189,13 +207,14 @@ impl Planner<'_> {
 
     fn compile(mut self) -> PyResult<Plan> {
         let req = self.request;
-        let mut constraints: Vec<_> = self
-            .index
-            .fields
-            .filters(&req.filters)
-            .into_iter()
-            .map(|q| (Occur::Must, q))
-            .collect();
+        let filters = self.index.fields.filters(&req.filters);
+        if req.filter_only {
+            return Ok(Plan {
+                query: Box::new(BooleanQuery::intersection(filters)),
+                highlights: self.highlights,
+            });
+        }
+        let mut constraints: Vec<_> = filters.into_iter().map(|q| (Occur::Must, q)).collect();
         let mut positives = Vec::new();
         let mut clauses = Vec::new();
         if let Some(id) = &req.source {

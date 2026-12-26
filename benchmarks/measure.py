@@ -98,6 +98,10 @@ def measure(root, args):
                 "hits": lambda: index.search(args.query, 10),
                 "ids": lambda: index.search_ids(args.query, 10),
             }
+            if args.facet:
+                operations["faceted_hits"] = lambda: (
+                    index.search_page(args.query, 10, facets=args.facet).hits
+                )
             if not args.input:
                 operations.update(
                     {
@@ -151,6 +155,9 @@ if __name__ == "__main__":
         "--input", help="UTF-8 JSONL with body and optional id, title and metadata"
     )
     parser.add_argument("--query", default="認証")
+    parser.add_argument(
+        "--facet", action="append", help="metadata key to count (repeatable)"
+    )
     parser.add_argument("--batch-size", type=int, default=1000)
     parser.add_argument("--repeat", type=int, default=30)
     parser.add_argument(

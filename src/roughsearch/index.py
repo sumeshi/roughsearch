@@ -436,7 +436,7 @@ class Index:
 
     def _query(
         self,
-        query: str,
+        query: str | None,
         mode: SearchMode,
         filters: Filters | None,
         fuzzy: bool,
@@ -451,7 +451,7 @@ class Index:
 
     def search(
         self,
-        query: str,
+        query: str | None,
         limit: int = 20,
         *,
         offset: int = 0,
@@ -465,9 +465,12 @@ class Index:
         candidates: int = 100,
     ) -> list[Hit]:
         """Search passages or documents. max_chars limits total raw content.
+        Pass None with filters to skip text matching.
         Auto fills the requested window with progressively broader matches.
         Optional ranking adjustments operate on a bounded candidate pool.
         """
+        if query is None and mode == "auto":
+            mode = "prefix"
         if max_chars is not None and (type(max_chars) is not int or max_chars < 0):
             raise ValueError("max_chars must be nonnegative")
         rerank = diversify or recency is not None or importance is not None
@@ -479,6 +482,7 @@ class Index:
             return []
         size = max(limit + offset, candidates if rerank else 0)
         if mode == "auto":
+            assert query is not None
             ranked = self._auto_hits(query, size, filters, fuzzy, candidates)
             hits = [hit for hit in ranked.values() if hit is not None]
         else:
@@ -610,7 +614,7 @@ class Index:
 
     def search_page(
         self,
-        query: str,
+        query: str | None,
         limit: int = 20,
         *,
         cursor: str | None = None,
@@ -657,7 +661,7 @@ class Index:
 
     def search_ids(
         self,
-        query: str,
+        query: str | None,
         limit: int = 20,
         *,
         offset: int = 0,
@@ -666,11 +670,14 @@ class Index:
         fuzzy: bool = False,
     ) -> list[DocumentId]:
         """Return matching IDs without loading stored documents."""
+        if query is None and mode == "auto":
+            mode = "prefix"
         if mode == "auto":
             if any(type(n) is not int or n < 0 for n in (limit, offset)):
                 raise ValueError("expected nonnegative limit and offset")
             if not limit:
                 return []
+            assert query is not None
             ranked = self._auto_hits(
                 query, limit + offset, filters, fuzzy, 100, ids_only=True
             )
@@ -680,7 +687,7 @@ class Index:
 
     def count(
         self,
-        query: str,
+        query: str | None,
         *,
         mode: SearchMode = "prefix",
         filters: Filters | None = None,
@@ -691,7 +698,7 @@ class Index:
 
     def explain(
         self,
-        query: str,
+        query: str | None,
         id: DocumentId,
         *,
         mode: SearchMode = "prefix",
@@ -717,7 +724,7 @@ class Index:
 
     def cooccurrences(
         self,
-        query: str,
+        query: str | None,
         limit: int = 10,
         *,
         mode: SearchMode = "prefix",

@@ -34,7 +34,7 @@ class NativeExtractor:
 class NativeQuery:
     def __init__(
         self,
-        text: str,
+        text: str | None,
         mode: str,
         fuzzy: bool,
         filters: EncodedFilters,

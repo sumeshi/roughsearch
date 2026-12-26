@@ -120,7 +120,7 @@ type Hit = (
     Vec<Reason>,
     String,
 );
-type Filters = (Vec<String>, Vec<(String, String)>);
+type Filters = (Vec<Vec<String>>, Vec<(String, String)>);
 
 #[pyclass(frozen, module = "roughsearch._native")]
 struct NativeIndex {
@@ -256,12 +256,14 @@ impl NativeIndex {
         let (title, body, tags) = self.fields.stored(&doc)?;
         let mut snippet = None;
         let mut reasons = Vec::new();
-        self.visit_matches(&doc, highlights, |name, text, matches, _| {
-            if snippet.is_none() {
-                snippet = highlight::snippet(text, &matches);
-            }
-            reasons.extend(highlight::reasons(name, text, matches));
-        })?;
+        if !highlights.parts.is_empty() || !highlights.phrase.is_empty() {
+            self.visit_matches(&doc, highlights, |name, text, matches, _| {
+                if snippet.is_none() {
+                    snippet = highlight::snippet(text, &matches);
+                }
+                reasons.extend(highlight::reasons(name, text, matches));
+            })?;
+        }
         let metadata = doc
             .get_all(self.fields.metadata)
             .filter_map(|v| v.as_str().map(String::from))

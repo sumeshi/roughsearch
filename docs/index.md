@@ -402,7 +402,34 @@ with Index() as index:
 - `search_ids()` は同じ条件と順位で ID だけを返し、本文の取得と抜粋の生成を省きます。
 - `count(query, *, mode="prefix", filters=None, fuzzy=False)` はページ分割前の総件数を返します。
 
-数値と ISO 形式の日付文字列（`YYYY-MM-DD`）には `gt`、`gte`、`lt`、`lte` を使えます。下限・上限はそれぞれ1個までです。整数と小数は同じ数値として比較し、真偽値や数値に見える文字列は除外します。日付と数値の混在や逆転した範囲はエラーです。`filters` を受け取る各 API で共通です。
+同じキーで複数の値を許すときは `{"in": ["api", "worker"]}` を指定します。候補が空なら一致する文書はありません。
+
+数値、日付（`YYYY-MM-DD`）、タイムゾーン付きの日時には `gt`、`gte`、`lt`、`lte` を使えます。上下限は同じ種類で指定します。整数と小数はまとめて比較し、真偽値や数値に見える文字列は除外します。
+
+### ログの検索に組み込む
+
+元のレコードの ID を文書 ID にすると、`search_ids()` の結果からアプリ側で詳細を取得できます。本文には検索したいメッセージを、`metadata` には絞り込みや集計に使う項目を登録します。
+
+```python
+from roughsearch import Index
+
+with Index() as index:
+    index.upsert_many([
+        (101, "", "接続がタイムアウト", {"host": "a", "at": "2026-01-02T09:00:00+09:00"}),
+        (102, "", "接続が完了", {"host": "b", "at": "2026-01-02T00:05:00Z"}),
+    ])
+    filters = {
+        "host": {"in": ["a", "b"]},
+        "at": {"gte": "2026-01-02T00:00:00Z", "lt": "2026-01-02T01:00:00Z"},
+    }
+    page = index.search_page(None, filters=filters, facets=["host"])
+    assert page.facets["host"] == {"a": 1, "b": 1}
+    assert index.search_ids("タイムアウト", filters=filters) == [101]
+```
+
+`None` を検索語にすると、指定した条件だけで検索します。少なくとも1つの条件が必要です。標準のスコアはすべて 0 で、時刻順は保証しません。空文字列 `""` の検索結果は常に空です。
+
+日時は秒まで書き、末尾に `Z` または `+09:00` のような時差を付けます。小数秒は9桁まで指定できます。範囲検索では UTC に換算し、完全一致や `in` では元の文字列を比較します。日時の範囲検索に対応する前のインデックスは、新しいディレクトリに作り直してください。
 
 ## 集計とページ送り
 
@@ -550,7 +577,7 @@ uv build -C 'build-args=--compatibility pypi --locked'
 
 `measure.py` は一時ディレクトリに合成文書を登録し、登録速度、ディスク使用量、プロセスの RSS（約10ミリ秒間隔のサンプリング）、ウォームアップ後の検索時間の中央値と95パーセンタイルを JSON で出力します。検索は上位10件です。`--dictionary` と `--batch-size` で実行条件を変えられます。
 
-実データは UTF-8 の JSON Lines 形式で、1行ごとに `body` と任意の `id`、`title`、`metadata` を指定します。`uv run --locked python benchmarks/measure.py --input docs.jsonl --query 認証` で抜粋付き検索と ID 検索を計測できます。入力ファイルの読み込み時間も登録時間に含みます。
+実データは UTF-8 の JSON Lines 形式で、1行ごとに `body` と任意の `id`、`title`、`metadata` を指定します。`uv run --locked python benchmarks/measure.py --input docs.jsonl --query 認証` で抜粋付き検索と ID 検索を計測できます。`--facet host` を加えるとホスト別の件数集計を含む検索時間も計測します。入力ファイルの読み込み時間も登録時間に含みます。
 
 `compare.py` は DuckDB 版と `Index` について、短い合成文書1万件の一括登録、上位10件の取得、1件更新を比較します。DuckDB 版は再構築やメタデータ取得も含みます。
 

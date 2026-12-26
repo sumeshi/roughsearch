@@ -5,6 +5,7 @@ use pyo3::{PyResult, exceptions::PyValueError};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use tantivy::columnar::{StrColumn, TermOrdHit};
 use tantivy::{DocAddress, DocSet, Searcher, TERMINATED, query::EnableScoring};
 
 pub type Cursor = (u64, f32, u32, u32);
@@ -44,6 +45,18 @@ fn snapshot(searcher: &Searcher) -> u64 {
         segment.delete_opstamp().hash(&mut hash);
     }
     hash.finish()
+}
+
+// Exact terms start with a JSON field prefix ending in a space. Its
+// successor bounds every value of this key in the segment dictionary.
+fn ordinals(meta: &StrColumn, prefix: &str) -> PyResult<std::ops::Range<u64>> {
+    let bound = |key: &str| -> PyResult<u64> {
+        let (TermOrdHit::Exact(ord) | TermOrdHit::Next(ord)) =
+            meta.dictionary().term_ord_or_next(key)?;
+        Ok(ord)
+    };
+    let upper = format!("{}!", prefix.trim_end());
+    Ok(bound(prefix)?..bound(&upper)?)
 }
 
 impl NativeIndex {
@@ -100,7 +113,19 @@ impl NativeIndex {
             } else {
                 None
             };
-            let mut cache = HashMap::new();
+            let mut group_range = 0..0;
+            let mut facet_ranges = Vec::new();
+            if let Some(meta) = &meta {
+                if let Some(prefix) = group_by {
+                    group_range = ordinals(meta, prefix)?;
+                }
+                for prefix in facets {
+                    facet_ranges.push(ordinals(meta, prefix)?);
+                }
+            }
+            // Accumulate by segment-local ordinal. Decode each selected
+            // value only once when merging across segments.
+            let mut buckets = HashMap::<u64, (usize, Option<Ranked>)>::new();
             while scorer.doc() != TERMINATED {
                 let doc = scorer.doc();
                 if !segment.is_deleted(doc) {
@@ -109,33 +134,42 @@ impl NativeIndex {
                         score: scorer.score(),
                         address: DocAddress::new(ord as u32, doc),
                     };
-                    let mut group = None;
+                    let mut grouped = false;
                     if let Some(meta) = &meta {
                         for key in meta.term_ords(doc) {
-                            if let std::collections::hash_map::Entry::Vacant(e) = cache.entry(key) {
-                                let mut value = String::new();
-                                meta.ord_to_str(key, &mut value)?;
-                                let is_group = group_by.is_some_and(|p| value.starts_with(p));
-                                let is_facet = facets.iter().any(|p| value.starts_with(p));
-                                e.insert((value, is_group, is_facet));
+                            let is_group = group_range.contains(&key);
+                            let is_facet = facet_ranges.iter().any(|r| r.contains(&key));
+                            if !is_group && !is_facet {
+                                continue;
                             }
-                            let (value, is_group, is_facet) = &cache[&key];
-                            if *is_facet {
-                                *counts.entry(value.clone()).or_default() += 1;
+                            let (count, best) = buckets.entry(key).or_default();
+                            if is_facet {
+                                *count += 1;
                             }
-                            if *is_group {
-                                group = Some(value.clone());
+                            if is_group {
+                                grouped = true;
+                                *best = Some(rank.min(best.unwrap_or(rank)));
                             }
                         }
                     }
-                    if let Some(key) = group {
-                        let best = groups.entry(key).or_insert(rank);
-                        *best = rank.min(*best);
-                    } else {
+                    if !grouped {
                         collect(rank);
                     }
                 }
                 scorer.advance();
+            }
+            if let Some(meta) = meta {
+                for (key, (count, best)) in buckets {
+                    let mut value = String::new();
+                    meta.ord_to_str(key, &mut value)?;
+                    if count > 0 {
+                        *counts.entry(value.clone()).or_default() += count;
+                    }
+                    if let Some(rank) = best {
+                        let current = groups.entry(value).or_insert(rank);
+                        *current = rank.min(*current);
+                    }
+                }
             }
         }
         // Choose the representative before applying the cursor, so groups

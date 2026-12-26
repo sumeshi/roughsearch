@@ -240,3 +240,121 @@ def test_field_weights_and_tags(tmp_path):
     for weights in ({"name": 1}, {"tags": 0}, {"body": float("inf")}):
         with pytest.raises(ValueError, match="weights"):
             rs.Index(weights=weights)
+
+
+def test_filtered_browsing(tmp_path):
+    with rs.Index(tmp_path) as index:
+        index.upsert_many(
+            [
+                (
+                    1,
+                    "",
+                    "worker timeout",
+                    {"host": "a", "at": "2026-01-02T09:00:00+09:00"},
+                ),
+                (
+                    2,
+                    "",
+                    "worker ready",
+                    {"host": "b", "at": "2026-01-01T19:00:00.000000001-05:00"},
+                ),
+                (
+                    3,
+                    "",
+                    "worker timeout",
+                    {"host": "b", "at": "2026-01-02T00:00:00.000000002Z"},
+                ),
+                (4, "", "worker timeout", {"host": "c", "at": "2026-01-02T00:00:00Z"}),
+            ]
+        )
+    with rs.Index(tmp_path) as index:
+        start = "2026-01-02T00:00:00Z"
+        window = {"gte": start, "lt": "2026-01-02T00:00:00.000000002Z"}
+        filters = {"host": {"in": ["b", "a", "b"]}, "at": window}
+        assert index.search_ids("timeout", filters=filters) == [1]
+        assert index.count(None, filters=filters) == 2
+        assert index.count("", filters=filters) == 0
+        assert set(index.search_ids(None, filters=filters, mode="auto")) == {1, 2}
+        assert index.search(None, filters=filters, mode="auto") == index.search(
+            None, filters=filters
+        )
+        assert index.search_ids(None, filters={"at": start}) == [4]
+        assert index.search_ids(
+            None, filters={"at": {"gt": start, "lte": "2026-01-02T00:00:00.000000001Z"}}
+        ) == [2]
+        first = index.search_page(
+            None, filters=filters, limit=1, facets=["host", "hos", "zzz"]
+        )
+        assert first.total == 2 and first.next_cursor
+        assert first.facets == {"host": {"a": 1, "b": 1}, "hos": {}, "zzz": {}}
+        hit = first.hits[0]
+        assert hit.score == 0 and not hit.matches and not hit.snippet
+        filters["host"] = {"in": ["a", "b"]}
+        second = index.search_page(None, filters=filters, cursor=first.next_cursor)
+        assert {hit.id, second.hits[0].id} == {1, 2}
+        assert second.next_cursor is None
+        with pytest.raises(ValueError):
+            index.search_page(None, filters={"host": "c"}, cursor=first.next_cursor)
+        index.add(1, "updated", metadata={"host": "b", "at": start})
+        assert index.search_ids(None, filters={"at": start, "host": "b"}) == [1]
+        assert index.count("timeout", filters=filters) == 0
+
+
+def test_membership_preserves_scalar_types_and_scores():
+    with rs.Index() as index:
+        index.upsert_many(
+            (i, "", "worker", {"key": value})
+            for i, value in enumerate([True, 1, "1", None])
+        )
+        index.add(4, "worker")
+        filters = {"key": {"in": (True, "1", None)}}
+        hits = index.search("worker")
+        assert index.search("worker", filters=filters) == [
+            h for h in hits if h.id in {0, 2, 3}
+        ]
+        assert index.suggest("wor", filters=filters) == ["worker"]
+        empty = {"key": {"in": []}}
+        assert not index.count(None, filters=empty)
+        assert not index.suggest("wor", filters=empty)
+        assert not index.search("worker", filters=empty)
+        for invalid in (
+            None,
+            {},
+            {"key": {"in": "abc"}},
+            {"key": {"in": [1], "gt": 0}},
+        ):
+            with pytest.raises(ValueError):
+                index.count(None, filters=invalid)
+        with pytest.raises(TypeError):
+            index.count(None, filters={"key": {"in": [[1]]}})
+
+
+def test_time_range_requires_explicit_zone_and_valid_precision():
+    with rs.Index() as index:
+        for value in (
+            "2026-01-01T00:00:00",
+            "2026-01-01T00:00:00+00:60",
+            "2026-01-01T00:00:00.0000000001Z",
+            "2026-02-30T00:00:00Z",
+            "2026-01-01",
+        ):
+            with pytest.raises(ValueError):
+                index.count(
+                    None, filters={"at": {"gt": value, "lt": "2026-03-01T00:00:00Z"}}
+                )
+
+
+def test_group_and_facet_across_batches():
+    with rs.Index() as index:
+        index.upsert_many(
+            (i, "", "worker", {"host": host, "event": i})
+            for i, host in enumerate(["a", "b", "a"])
+        )
+        index.add(3, "worker", metadata={"host": "b", "event": 3})
+        index.add(4, "worker", metadata={"event": 4})
+        page = index.search_page(
+            None, filters={"event": {"gte": 0}}, facets=["host"], group_by="host"
+        )
+        assert page.total == 5 and page.group_count == 3
+        assert page.facets == {"host": {"a": 2, "b": 2}}
+        assert {hit.metadata.get("host") for hit in page.hits} == {"a", "b", None}
