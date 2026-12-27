@@ -8,7 +8,15 @@ import json
 import math
 import struct
 import unicodedata
-from collections.abc import AsyncIterable, AsyncIterator, Iterable, Mapping, Sequence
+from collections.abc import (
+    AsyncIterable,
+    AsyncIterator,
+    Generator,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
@@ -139,9 +147,30 @@ def _resume(cursor: str, scope: bytes) -> Cursor:
         if _cursor(payload, scope) == cursor:
             version, score, segment, doc = struct.unpack(">QfII", payload)
             return version, score, segment, doc
-    except (ValueError, struct.error):
+    except ValueError, struct.error:
         pass
     raise ValueError("invalid cursor or changed search parameters")
+
+
+def _sort(sort_by: str | None, descending: bool) -> tuple[str, bool] | None:
+    if type(descending) is not bool:
+        raise TypeError("descending must be a boolean")
+    if sort_by is None:
+        if not descending:
+            raise ValueError("ascending order requires sort_by")
+        return None
+    return field_prefix(sort_by), descending
+
+
+def _batches[T](rows: Iterator[T], size: int | None) -> Iterator[list[T]]:
+    if size is None:
+        if batch := list(rows):
+            yield batch
+        return
+    if type(size) is not int or size < 1:
+        raise ValueError("batch_size must be a positive integer or None")
+    while batch := list(islice(rows, size)):
+        yield batch
 
 
 def _key(id: DocumentId) -> str:
@@ -384,14 +413,18 @@ class Index:
     ) -> None:
         """Commit bounded batches. Use batch_size=None for one atomic write."""
         writer = self._writer
-        if batch_size is None:
-            writer.upsert_many([_row(doc) for doc in documents])
-            return
-        if type(batch_size) is not int or batch_size < 1:
-            raise ValueError("batch_size must be a positive integer or None")
-        rows = map(_row, documents)
-        while batch := list(islice(rows, batch_size)):
+        for batch in _batches(map(_row, documents), batch_size):
             writer.upsert_many(batch)
+
+    def delete_many(
+        self, ids: Iterable[DocumentId], *, batch_size: int | None = 1000
+    ) -> None:
+        """Remove IDs in bounded commits. Missing and repeated IDs are harmless."""
+        if isinstance(ids, (str, bytes)):
+            raise TypeError("ids must be an iterable of document IDs")
+        writer = self._writer
+        for batch in _batches(map(_key, ids), batch_size):
+            writer.delete_many(batch)
 
     def sync(
         self,
@@ -417,7 +450,7 @@ class Index:
 
     def delete(self, id: DocumentId) -> None:
         """Remove a document if present."""
-        self._writer.delete(_key(id))
+        self._writer.delete_many([_key(id)])
 
     def synonyms(self, mapping: Mapping[str, Sequence[str]]) -> None:
         """Replace this instance's one-way query expansions. Pass {} to clear."""
@@ -441,9 +474,11 @@ class Index:
         filters: Filters | None,
         fuzzy: bool,
         source: str | None = None,
+        *,
+        sort: tuple[str, bool] | None = None,
     ) -> NativeQuery:
         return NativeQuery(
-            query, mode, fuzzy, filter_terms(filters), self._synonyms, source
+            query, mode, fuzzy, filter_terms(filters), self._synonyms, source, sort
         )
 
     def _hits(self, request: NativeQuery, limit: int, offset: int) -> list[Hit]:
@@ -458,6 +493,8 @@ class Index:
         mode: SearchMode | Literal["auto"] = "prefix",
         filters: Filters | None = None,
         fuzzy: bool = False,
+        sort_by: str | None = None,
+        descending: bool = True,
         max_chars: int | None = None,
         diversify: bool = False,
         recency: Recency | None = None,
@@ -474,8 +511,13 @@ class Index:
         if max_chars is not None and (type(max_chars) is not int or max_chars < 0):
             raise ValueError("max_chars must be nonnegative")
         rerank = diversify or recency is not None or importance is not None
+        sort = _sort(sort_by, descending)
+        if sort and (mode == "auto" or rerank):
+            raise ValueError("sort_by cannot be combined with auto or reranking")
         if not rerank and mode != "auto" and max_chars is None:
-            return self._hits(self._query(query, mode, filters, fuzzy), limit, offset)
+            return self._hits(
+                self._query(query, mode, filters, fuzzy, sort=sort), limit, offset
+            )
         if any(type(n) is not int or n < 0 for n in (limit, offset, candidates)):
             raise ValueError("expected nonnegative limit, offset and candidates")
         if not limit or max_chars == 0:
@@ -486,7 +528,9 @@ class Index:
             ranked = self._auto_hits(query, size, filters, fuzzy, candidates)
             hits = [hit for hit in ranked.values() if hit is not None]
         else:
-            hits = self._hits(self._query(query, mode, filters, fuzzy), size, 0)
+            hits = self._hits(
+                self._query(query, mode, filters, fuzzy, sort=sort), size, 0
+            )
         return select(
             hits,
             limit=limit,
@@ -621,6 +665,8 @@ class Index:
         mode: SearchMode = "prefix",
         filters: Filters | None = None,
         fuzzy: bool = False,
+        sort_by: str | None = None,
+        descending: bool = True,
         facets: Sequence[str] = (),
         group_by: str | None = None,
     ) -> Page:
@@ -632,7 +678,8 @@ class Index:
         keys = [field_prefix(k) for k in facets]
         group = field_prefix(group_by) if group_by is not None else None
         encoded = filter_terms(filters)
-        request = NativeQuery(query, mode, fuzzy, encoded, self._synonyms, None)
+        sort = _sort(sort_by, descending)
+        request = NativeQuery(query, mode, fuzzy, encoded, self._synonyms, None, sort)
         scope = json.dumps(
             [
                 query,
@@ -640,6 +687,7 @@ class Index:
                 fuzzy,
                 encoded,
                 group,
+                sort,
                 self._weights,
                 self._variants,
                 self._synonyms,
@@ -668,11 +716,16 @@ class Index:
         mode: SearchMode | Literal["auto"] = "prefix",
         filters: Filters | None = None,
         fuzzy: bool = False,
+        sort_by: str | None = None,
+        descending: bool = True,
     ) -> list[DocumentId]:
         """Return matching IDs without loading stored documents."""
         if query is None and mode == "auto":
             mode = "prefix"
+        sort = _sort(sort_by, descending)
         if mode == "auto":
+            if sort:
+                raise ValueError("sort_by cannot be combined with auto")
             if any(type(n) is not int or n < 0 for n in (limit, offset)):
                 raise ValueError("expected nonnegative limit and offset")
             if not limit:
@@ -682,8 +735,42 @@ class Index:
                 query, limit + offset, filters, fuzzy, 100, ids_only=True
             )
             return list(ranked)[offset:]
-        request = self._query(query, mode, filters, fuzzy)
+        request = self._query(query, mode, filters, fuzzy, sort=sort)
         return [_decode(key) for key in self._native.search_ids(request, limit, offset)]
+
+    def scan(
+        self,
+        query: str | None,
+        *,
+        batch_size: int = 256,
+        mode: SearchMode = "prefix",
+        filters: Filters | None = None,
+        fuzzy: bool = False,
+    ) -> Generator[Hit]:
+        """Stream matching hits in index order from a snapshot taken on first iteration."""
+        if type(batch_size) is not int or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
+        native = self._native
+        scan = native.scan(self._query(query, mode, filters, fuzzy), False)
+        while rows := scan.hits(native, batch_size):
+            yield from map(_hit, rows)
+
+    def scan_ids(
+        self,
+        query: str | None,
+        *,
+        batch_size: int = 256,
+        mode: SearchMode = "prefix",
+        filters: Filters | None = None,
+        fuzzy: bool = False,
+    ) -> Generator[DocumentId]:
+        """Stream matching IDs in index order from a snapshot taken on first iteration."""
+        if type(batch_size) is not int or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
+        native = self._native
+        scan = native.scan(self._query(query, mode, filters, fuzzy), True)
+        while rows := scan.ids(batch_size):
+            yield from map(_decode, rows)
 
     def count(
         self,

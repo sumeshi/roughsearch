@@ -47,6 +47,7 @@ Rebuild indexes created with older dictionaries from the original documents in a
 | Rank items in a list | `rs.rank(query, items)` | Original matching items in relevance order |
 | Search titles and bodies together | `rs.search(query, docs)` | Matching documents |
 | Search an existing collection | `index.search(query)` | Hits with IDs, scores and snippets |
+| [Stream all matches](docs/index.md#検索結果を順に読み出す) | `index.scan(query)` / `index.scan_ids(query)` | Iterator over matching hits or IDs |
 | [Search as you type](docs/index.md#入力中の検索) | `index.search_stream(queries)` | Async iterator yielding the latest query and its hits |
 
 ### Match and highlight text

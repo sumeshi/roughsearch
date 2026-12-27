@@ -23,6 +23,7 @@ use crate::matcher::Mode;
 pub struct Request {
     pub text: String,
     filter_only: bool,
+    pub sort: Option<crate::time::Sort>,
     pub mode: Mode,
     pub fuzzy: bool,
     filters: Filters,
@@ -33,6 +34,7 @@ pub struct Request {
 #[pymethods]
 impl Request {
     #[new]
+    #[pyo3(signature = (text, mode, fuzzy, filters, synonyms, source, sort=None))]
     fn new(
         text: Option<String>,
         mode: &str,
@@ -40,6 +42,7 @@ impl Request {
         filters: Filters,
         synonyms: HashMap<String, Vec<String>>,
         source: Option<String>,
+        sort: Option<crate::time::Sort>,
     ) -> PyResult<Self> {
         let mode = Mode::parse(mode, fuzzy).map_err(PyValueError::new_err)?;
         if text.is_none() && filters.0.is_empty() && filters.1.is_empty() {
@@ -48,6 +51,7 @@ impl Request {
             ));
         }
         Ok(Self {
+            sort,
             filter_only: text.is_none(),
             text: text.unwrap_or_default(),
             mode,

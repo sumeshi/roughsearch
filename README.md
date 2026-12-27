@@ -47,6 +47,7 @@ python -m pip install "roughsearch[core] @ git+https://github.com/sumeshi/roughs
 | リストから候補を選ぶ | `rs.rank(query, items)` | 一致した元の要素をスコア順に並べたリスト |
 | タイトルと本文をまとめて検索する | `rs.search(query, docs)` | 一致した文書のリスト |
 | 登録済みの文書を繰り返し検索する | `index.search(query)` | ID、スコア、抜粋などを含む検索結果 |
+| [検索結果を順に読み出す](docs/index.md#検索結果を順に読み出す) | `index.scan(query)` / `index.scan_ids(query)` | 一致した文書または ID を1件ずつ返すイテレータ |
 | [入力中に検索する](docs/index.md#入力中の検索) | `index.search_stream(queries)` | 最新の入力と検索結果を返す非同期イテレータ |
 
 ### 文字列を照合する

@@ -7,8 +7,10 @@ mod morphology;
 mod page;
 mod query;
 mod ranking;
+mod scan;
 mod storage;
 mod suggest;
+mod time;
 mod variants;
 
 use std::path::PathBuf;
@@ -47,6 +49,7 @@ struct Fields {
     body_surface: Field,
     tags_surface: Field,
     ranges: Field,
+    times: Field,
     title_terms: Field,
     body_terms: Field,
     title_sequence: Field,
@@ -80,6 +83,7 @@ impl Fields {
             title_surface: schema.add_text_field("title_surface", positions.clone()),
             body_surface: schema.add_text_field("body_surface", positions.clone()),
             tags_surface: schema.add_text_field("tags_surface", positions.clone()),
+            times: schema.add_json_field("times", FAST),
             ranges: schema.add_text_field("ranges", STRING),
             title_terms: schema.add_text_field("title_terms", terms.clone()),
             body_terms: schema.add_text_field("body_terms", terms),
@@ -158,19 +162,19 @@ impl NativeIndex {
         Ok(())
     }
 
-    fn upsert(
-        &self,
-        writer: &IndexWriter,
-        (id, title, body, tags, metadata, ranges): Row,
-    ) -> PyResult<()> {
+    fn prepare(&self, (id, title, body, tags, metadata, ranges): Row) -> PyResult<TantivyDocument> {
         let f = &self.fields;
-        let id_term = f.id_term(&id)?;
         let mut doc = doc!(f.id => id, f.title => title, f.body => body, f.tags => tags);
+        let mut times = std::collections::BTreeMap::new();
         for range in ranges {
             if range.len() >= tantivy::tokenizer::MAX_TOKEN_LEN {
                 return Err(PyValueError::new_err("metadata entry is too long"));
             }
+            time::record(&mut times, &range);
             doc.add_text(f.ranges, range);
+        }
+        if !times.is_empty() {
+            doc.add_object(f.times, times);
         }
         for value in metadata {
             if value.len() >= tantivy::tokenizer::MAX_TOKEN_LEN {
@@ -184,6 +188,10 @@ impl NativeIndex {
             (&body, f.body_terms, f.body_sequence, f.body_surface),
             (&tags, f.tags_terms, f.tags_sequence, f.tags_surface),
         ] {
+            if text.is_empty() {
+                tokens.push(Vec::new());
+                continue;
+            }
             let indexed = self.analyzer.index_text(text, |key, display| {
                 if key.len() + display.len() + 1 < tantivy::tokenizer::MAX_TOKEN_LEN
                     && !key.contains('\0')
@@ -200,9 +208,7 @@ impl NativeIndex {
             f.tokens,
             &serde_json::to_vec(&tokens).map_err(runtime_error)?,
         );
-        writer.delete_term(id_term);
-        writer.add_document(doc).map_err(runtime_error)?;
-        Ok(())
+        Ok(doc)
     }
 
     /// The stored token stream is part of the same commit as the document.
@@ -245,12 +251,26 @@ impl NativeIndex {
         Ok(())
     }
 
+    fn batch_hits(
+        &self,
+        searcher: &Searcher,
+        docs: Vec<(f32, DocAddress)>,
+        highlights: &Highlights,
+    ) -> PyResult<Vec<Hit>> {
+        let ids = batch_ids(searcher, &docs)?;
+        docs.into_iter()
+            .zip(ids)
+            .map(|((score, addr), id)| self.hit(searcher, score, addr, highlights, id))
+            .collect()
+    }
+
     fn hit(
         &self,
         searcher: &Searcher,
         score: f32,
         address: DocAddress,
         highlights: &Highlights,
+        id: String,
     ) -> PyResult<Hit> {
         let doc: TantivyDocument = searcher.doc(address).map_err(runtime_error)?;
         let (title, body, tags) = self.fields.stored(&doc)?;
@@ -269,7 +289,7 @@ impl NativeIndex {
             .filter_map(|v| v.as_str().map(String::from))
             .collect();
         Ok((
-            document_id(searcher, address)?,
+            id,
             score,
             title.to_owned(),
             tags.to_owned(),
@@ -286,10 +306,31 @@ impl NativeIndex {
         &self,
         searcher: &Searcher,
         query: &dyn Query,
+        sort: Option<&time::Sort>,
         limit: isize,
         offset: isize,
         prefer: Option<(&str, isize)>,
     ) -> PyResult<Vec<(f32, DocAddress)>> {
+        if let Some(sort) = sort {
+            if limit < 0 || offset < 0 {
+                return Err(PyValueError::new_err(
+                    "limit and offset must be non-negative",
+                ));
+            }
+            if limit == 0 || offset as u64 >= searcher.num_docs() {
+                return Ok(Vec::new());
+            }
+            let selected = page::collect(
+                searcher,
+                query,
+                Some(sort),
+                limit as usize + offset as usize,
+                &[],
+                None,
+                None,
+            )?;
+            return Ok(selected.docs.into_iter().skip(offset as usize).collect());
+        }
         let Some((needle, pool)) = prefer else {
             return self.top_docs(searcher, query, limit, offset);
         };
@@ -352,6 +393,52 @@ impl NativeIndex {
 // The fast field lets search_ids skip document decompression and highlighting.
 fn document_id(searcher: &Searcher, address: DocAddress) -> PyResult<String> {
     id_at(&id_column(searcher, address.segment_ord)?, address.doc_id)
+}
+
+// Decode each dictionary block once per batch, then restore result order.
+fn batch_ids(searcher: &Searcher, docs: &[(f32, DocAddress)]) -> PyResult<Vec<String>> {
+    if docs.len() <= 1 {
+        return docs
+            .iter()
+            .map(|(_, addr)| document_id(searcher, *addr))
+            .collect();
+    }
+    let mut groups = vec![Vec::new(); searcher.segment_readers().len()];
+    for (position, (_, addr)) in docs.iter().enumerate() {
+        groups[addr.segment_ord as usize].push((addr.doc_id, position));
+    }
+    let mut ids = vec![String::new(); docs.len()];
+    for (segment, group) in groups
+        .into_iter()
+        .enumerate()
+        .filter(|(_, g)| !g.is_empty())
+    {
+        let column = id_column(searcher, segment as u32)?;
+        let mut sorted = Vec::with_capacity(group.len());
+        for (doc, pos) in group {
+            let ord = column
+                .ords()
+                .first(doc)
+                .ok_or_else(|| runtime_error("missing document id"))?;
+            sorted.push((ord, pos));
+        }
+        sorted.sort_unstable();
+        let ords: Vec<_> = sorted.iter().map(|p| p.0).collect();
+        let mut cursor = 0;
+        let found = column.dictionary().sorted_ords_to_term_cb(&ords, |bytes| {
+            if let Ok(id) = std::str::from_utf8(bytes) {
+                ids[sorted[cursor].1] = id.to_owned();
+            }
+            cursor += 1;
+        })?;
+        if !found {
+            return Err(runtime_error("missing document id"));
+        }
+    }
+    if ids.iter().any(String::is_empty) {
+        return Err(runtime_error("invalid document id"));
+    }
+    Ok(ids)
 }
 
 fn id_column(searcher: &Searcher, segment: u32) -> PyResult<tantivy::columnar::StrColumn> {
@@ -430,6 +517,10 @@ impl NativeIndex {
         py.detach(|| self.synchronize(rows, deleted_ids, prune))
     }
 
+    fn scan(&self, py: Python<'_>, request: &Request, ids_only: bool) -> PyResult<scan::Scan> {
+        py.detach(|| self.start_scan(request, ids_only))
+    }
+
     fn search_page(
         &self,
         py: Python<'_>,
@@ -446,9 +537,7 @@ impl NativeIndex {
         py.detach(|| {
             self.write(|writer| {
                 writer.delete_term(Term::from_field_text(self.fields.metadata, source));
-                for row in rows {
-                    self.upsert(writer, row)?;
-                }
+                self.replace_batch(writer, rows)?;
                 Ok(true)
             })
         })
@@ -477,19 +566,20 @@ impl NativeIndex {
         }
         py.detach(|| {
             self.write(|writer| {
-                for row in rows {
-                    self.upsert(writer, row)?;
-                }
+                self.replace_batch(writer, rows)?;
                 Ok(true)
             })
         })
     }
 
-    fn delete(&self, py: Python<'_>, id: String) -> PyResult<()> {
+    fn delete_many(&self, py: Python<'_>, ids: Vec<String>) -> PyResult<()> {
         py.detach(|| {
             self.write(|writer| {
-                writer.delete_term(self.fields.id_term(&id)?);
-                Ok(true)
+                let terms = ids
+                    .iter()
+                    .map(|id| self.fields.id_term(id))
+                    .collect::<PyResult<_>>()?;
+                self.remove_terms(writer, terms)
             })
         })
     }
@@ -506,19 +596,15 @@ impl NativeIndex {
         py.detach(|| {
             let searcher = self.reader.searcher();
             let plan = self.plan(&searcher, request)?;
-            let docs = self.ranked_docs(&searcher, &*plan.query, limit, offset, prefer)?;
-            // Open each segment's fast field at most once for this snapshot.
-            let mut columns = vec![None; searcher.segment_readers().len()];
-            docs.into_iter()
-                .map(|(_, address)| {
-                    let slot = &mut columns[address.segment_ord as usize];
-                    let ids = match slot {
-                        Some(ids) => ids,
-                        None => slot.insert(id_column(&searcher, address.segment_ord)?),
-                    };
-                    id_at(ids, address.doc_id)
-                })
-                .collect()
+            let docs = self.ranked_docs(
+                &searcher,
+                &*plan.query,
+                request.sort.as_ref(),
+                limit,
+                offset,
+                prefer,
+            )?;
+            batch_ids(&searcher, &docs)
         })
     }
 
@@ -534,10 +620,15 @@ impl NativeIndex {
         py.detach(|| {
             let searcher = self.reader.searcher();
             let plan = self.plan(&searcher, request)?;
-            self.ranked_docs(&searcher, &*plan.query, limit, offset, prefer)?
-                .into_iter()
-                .map(|(score, addr)| self.hit(&searcher, score, addr, &plan.highlights))
-                .collect()
+            let docs = self.ranked_docs(
+                &searcher,
+                &*plan.query,
+                request.sort.as_ref(),
+                limit,
+                offset,
+                prefer,
+            )?;
+            self.batch_hits(&searcher, docs, &plan.highlights)
         })
     }
 
@@ -566,7 +657,9 @@ impl NativeIndex {
             let Some(&(score, addr)) = matches.first() else {
                 return Ok(None);
             };
-            let reasons = self.hit(&searcher, score, addr, &plan.highlights)?.6;
+            let reasons = self
+                .hit(&searcher, score, addr, &plan.highlights, id.to_owned())?
+                .6;
             Ok(Some((score, reasons)))
         })
     }

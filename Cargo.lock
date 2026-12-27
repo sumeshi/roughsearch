@@ -818,6 +818,7 @@ dependencies = [
  "aho-corasick",
  "htmlescape",
  "pyo3",
+ "rayon",
  "regex",
  "serde_json",
  "sudachi",

@@ -197,7 +197,8 @@ with Index("articles.index") as writer:
 - ID は空でない文字列か整数です。`1` と `"1"` は別の ID です。
 - `add(id, body, *, title="", metadata=None, tags=())` と `upsert` は、同じ ID のタイトル、本文、タグ、メタデータをすべて置き換えます。`delete(id)` は未登録の ID にも使えます。
 - `upsert_many(documents, *, batch_size=1000)` は `(id, body)`、`(id, title, body)`、`(id, title, body, metadata)`、`(id, title, body, metadata, tags)` を順に読み込みます。同じ ID では最後の登録が残ります。
-- 途中で失敗しても、確定済みのバッチは残ります。`batch_size=None` は入力全体をメモリに展開し、一括で確定するか全件を取り消します。
+- `delete_many(ids, *, batch_size=1000)` は ID をまとめて削除します。重複や未登録の ID は無視します。
+- 登録と削除は、途中で失敗しても確定済みのバッチが残ります。`batch_size=None` は入力全体をメモリに展開し、一括で確定するか全件を取り消します。
 - 同じディレクトリには書き込み可能なインスタンスを1つ、`read_only=True` の読み手を複数開けます。各プロセスで個別に開き、読み手の `reload()` で最新の確定内容を反映します。読み取り専用の配置にも、隠しファイル `.tantivy-meta.lock` を含むディレクトリ全体を使ってください。
 
 ### 入力中の検索
@@ -425,11 +426,34 @@ with Index() as index:
     page = index.search_page(None, filters=filters, facets=["host"])
     assert page.facets["host"] == {"a": 1, "b": 1}
     assert index.search_ids("タイムアウト", filters=filters) == [101]
+    assert index.search_ids(None, filters=filters, sort_by="at") == [102, 101]
 ```
 
-`None` を検索語にすると、指定した条件だけで検索します。少なくとも1つの条件が必要です。標準のスコアはすべて 0 で、時刻順は保証しません。空文字列 `""` の検索結果は常に空です。
+`None` を検索語にすると、指定した条件だけで検索します。少なくとも1つの条件が必要です。標準のスコアはすべて 0 で、時刻順にするには `sort_by` を指定します。空文字列 `""` の検索結果は常に空です。
 
-日時は秒まで書き、末尾に `Z` または `+09:00` のような時差を付けます。小数秒は9桁まで指定できます。範囲検索では UTC に換算し、完全一致や `in` では元の文字列を比較します。日時の範囲検索に対応する前のインデックスは、新しいディレクトリに作り直してください。
+日時は秒まで書き、末尾に `Z` または `+09:00` のような時差を付けます。小数秒は9桁まで指定できます。範囲検索では UTC に換算し、完全一致や `in` では元の文字列を比較します。時系列ソートに対応する前のインデックスは、新しいディレクトリに作り直してください。
+
+### 時系列で並べる
+
+`search()`、`search_ids()`、`search_page()` に `sort_by="at"` を渡すと、一致した全文書から日時が新しい順に返します。古い順には `descending=False` を加えます。日付だけの値は UTC の午前0時として扱います。指定したキーがない場合や、値が日付・日時として読めない場合は、どちらの順でも末尾に並びます。
+
+同じ日時ならスコア順、同点ならインデックス内の順です。`group_by` と併用すると、並べたときに各グループの先頭に来る文書を返します。`mode="auto"`、`recency`、`importance`、`diversify` との併用はできません。
+
+### 検索結果を順に読み出す
+
+一致する文書をすべて処理するには `scan()`、ID だけなら `scan_ids()` を使います。最初の1件を読み出した時点の状態を保つので、途中で追加や削除があっても結果は変わりません。
+
+```python
+from roughsearch import Index
+
+with Index() as index:
+    index.upsert_many((i, "接続完了") for i in range(1000))
+    ids = index.scan_ids("接続", batch_size=100)
+    index.delete_many(ids, batch_size=200)
+    assert index.count("接続") == 0
+```
+
+各イテレータはインデックス内の順で1件ずつ返します。`batch_size` は内部で一度に読み出す件数です（既定は256件）。検索条件には `mode`、`filters`、`fuzzy` が使えます。スコア順や時刻順で読みたい場合は `search_page()` を使ってください。途中で処理をやめる場合はイテレータの `close()` で読み取り中の状態を解放できます。
 
 ## 集計とページ送り
 
@@ -455,7 +479,7 @@ with rs.Index() as index:
 - `search_page` は一致した全件を走査し、ページ内の文書だけを読み出して抜粋を作ります。上位だけが必要なら `search` や `search_ids` が使えます。
 - `total` と `facets` はフィルター適用後、グループ化・ページ分割前の文書数に基づきます。欠けたキーは集計しません。集計値は Python の辞書キーなので `1` と `True` などは合算されます。同じ項目では型をそろえてください。
 - `group_by="article_id"` で各記事の最高得点の文書を1件ずつ返します。キーのない文書は個別に残します。`group_count` はグループ化後の総件数です。
-- 次ページには同じ検索語・モード・絞り込み・グループ・検索設定と `cursor=page.next_cursor` を渡します。末尾のカーソルは `None` です。更新・セグメントの統合で参照先が変わった場合や、条件が異なる場合は `ValueError` になるため先頭から検索し直してください。
+- 次ページには同じ検索語・モード・絞り込み・グループ・並び順・検索設定と `cursor=page.next_cursor` を渡します。末尾のカーソルは `None` です。更新・セグメントの統合で参照先が変わった場合や、条件が異なる場合は `ValueError` になるため先頭から検索し直してください。
 
 ## サジェストと関連文書
 
@@ -550,6 +574,7 @@ uv run --locked --no-dev python
 uv run --locked pytest
 uv run --locked pytest tests/test_relevance.py
 uv run --locked python benchmarks/measure.py --documents 10000 --repeat 30
+uv run --locked python benchmarks/updates.py
 uv run --locked python benchmarks/compare.py
 uv run --locked python benchmarks/retrieval.py --mode auto --repeat 10
 uv run --locked python benchmarks/matcher.py
@@ -574,6 +599,8 @@ uv build -C 'build-args=--compatibility pypi --locked'
 [検索精度のテストデータ](../benchmarks/relevance.json) は小規模な日英混在の文書と、期待する上位集合・順位条件の組み合わせです。テストでは ID、抜粋付き検索、総件数の整合性も確認します。
 
 `matcher.py` は短文10件の単発照合・コンパイル済み照合・一時索引での順位付き検索を比べます。[デモ](../demo/server.py) は `127.0.0.1:8765` に起動します。ポートは `--port` で指定できます。
+
+`updates.py` は一時ディレクトリで日本語の文書を1,000件ずつ登録・同期・削除し、各操作と残った12,000件の ID 取得にかかった時間の中央値をミリ秒で出力します。
 
 `measure.py` は一時ディレクトリに合成文書を登録し、登録速度、ディスク使用量、プロセスの RSS（約10ミリ秒間隔のサンプリング）、ウォームアップ後の検索時間の中央値と95パーセンタイルを JSON で出力します。検索は上位10件です。`--dictionary` と `--batch-size` で実行条件を変えられます。
 
