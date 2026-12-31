@@ -67,6 +67,7 @@ jobs:
           name: packages-${{ matrix.os }}
           path: dist/
           if-no-files-found: error
+          retention-days: 3
 
   publish:
     needs: wheel
